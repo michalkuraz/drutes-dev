@@ -197,12 +197,12 @@ module re_total
               else
                 j = i
               end if
-              value = pde_loc%bc(edge_id)%series(j,2) + xyz(D)
+              value = pde_loc%bc(edge_id)%series(j,2) + retot_elevation(el_id, node_order)
               EXIT
             end if
           end do
         else
-          value = pde_loc%bc(edge_id)%value + xyz(D)
+          value = pde_loc%bc(edge_id)%value + retot_elevation(el_id, node_order)
         end if
       end if
       
@@ -297,7 +297,7 @@ module re_total
       call getcoor(quadpnt, xyz(1:D))
       
       
-      if ( xyz(D) <= pde_loc%bc(edge_id)%value ) then
+      if ( retot_elevation(el_id, node_order) <= pde_loc%bc(edge_id)%value ) then
       
         if (present(value)) then
           value = pde_loc%bc(edge_id)%value 
@@ -322,6 +322,37 @@ module re_total
       
     end subroutine retot_well
     
+    !> Elevation of node node_order of element el_id as used by the total-head formulation (H = h + elevation):
+    !! the vertical coordinate for 2D/3D, and in 1D the column coordinate times cos(angle between the column
+    !! axis and the vertical) of the element's material, consistent with getval_retot.
+    function retot_elevation(el_id, node_order) result(z)
+      use typy
+      use globals
+      use global_objs
+      use re_globals
+      integer(kind=ikind), intent(in) :: el_id, node_order
+      real(kind=rkind) :: z
+      integer(kind=ikind) :: D
+
+      D = drutes_config%dimen
+      if (D > 1) then
+        z = nodes%data(elements%data(el_id, node_order), D)
+      else
+        z = nodes%data(elements%data(el_id, node_order), 1)* &
+            cos(4*atan(1.0_rkind)/180.0_rkind*vgset(elements%material(el_id))%anisoangle(1))
+      end if
+
+    end function retot_elevation
+
+
+    !> Seepage face, any dimension. Each node of the face is either seeping, i.e. a Dirichlet node with h = 0
+    !! (H = elevation, code 4), or a no-flux node (code 2, value 0). The state follows from the previous time
+    !! level (column 1), where a seeping node has h = 0 exactly:
+    !!  - h = 0 (node was seeping): it keeps seeping while the Darcy flux points out of the domain,
+    !!    -(K grad H).n_out >= 0, with n_out the measure-weighted outward normal of the node's seepage facets;
+    !!  - otherwise (node was closed): it opens once its pressure head reaches the threshold given as the boundary
+    !!    value (usually 0, h >= value). On a closed node the normal flux is zero by construction, so the flux
+    !!    direction is not tested there.
     subroutine retot_seepage(pde_loc, el_id, node_order, value, code, array,bcpts)
       use typy
       use globals
@@ -338,224 +369,75 @@ module re_total
       real(kind=rkind), dimension(:), intent(out), optional :: array
       type(bcpts_str), intent(in), optional :: bcpts
       
-      
-      real(kind=rkind) :: solval, gradn
-      real(kind=rkind), dimension(:), allocatable, save :: solgrad, nvect
+      real(kind=rkind) :: hpres, z, qn
+      real(kind=rkind), dimension(:), allocatable, save :: solgrad
+      real(kind=rkind), dimension(3) :: nsum
+      real(kind=rkind), dimension(3,3) :: K
       type(integpnt_str) :: quadpnt
-      integer(kind=ikind) :: i, el_vecino, el_vecino2, nd_tmp, nd, counter, status, nd_vecino, nd_vecino2, pos, test1, test2, nd3
-      integer(kind=ikind) :: myel, edge_id
-      real(kind=rkind), dimension(2,2) :: points
-      real(kind=rkind), dimension(2) :: third
- 
+      integer(kind=ikind) :: nd, edge_id, D, ie, el, kk, j
+      integer(kind=ikind), dimension(3) :: fl
+      logical :: seeping
 
-              
-      
-      if (.not. allocated(pde_common%xvect) ) then
-        if (present(value)) value = 0
-        if (present(code)) code = 2
-        RETURN
-      end if
-     
-      
+      D = drutes_config%dimen
       nd = elements%data(el_id, node_order)
-      
-      quadpnt%type_pnt = "ndpt"
-      quadpnt%order = elements%data(el_id,node_order)
-      quadpnt%column = 1
-        
-      quadpnt%preproc = .true.
-        
-      solval = pde_loc%getval(quadpnt)
-        
-      quadpnt%preproc = .false.
-        
-      call pde_loc%getgrad(quadpnt, solgrad)
-      
- 
-      if (drutes_config%dimen > 1) then
-      
-        status = nodes%element(nd)%pos
-        
-        if (status == 3 .and. elements%border(el_id)%pos > 0) then
-          status = 2
-        end if
-        
-        select case(status)
-          case(1)
-            el_vecino = el_id
-            el_vecino2 = el_id
-          case(2)      
-            do i=1, nodes%element(nd)%pos
-              el_vecino = nodes%element(nd)%data(i)
-              if (elements%border(el_vecino)%pos > 0 .and. el_vecino /= el_id) then
-                EXIT
-              end if
-              if (i==nodes%element(nd)%pos) el_vecino=0
-            end do
-            el_vecino2 = el_id
-          case default
-            do i=1, nodes%element(nd)%pos
-              el_vecino = nodes%element(nd)%data(i)
-              if (elements%border(el_vecino)%pos > 0 .and. el_vecino /= el_id) then
-                EXIT
-              end if
-              if (i==nodes%element(nd)%pos) el_vecino=0
-            end do
-            
-            do i=1, nodes%element(nd)%pos
-              el_vecino2 = nodes%element(nd)%data(i)
-              if (elements%border(el_vecino2)%pos > 0 .and. el_vecino2 /= el_id .and. el_vecino2 /= el_vecino) then
-                EXIT
-              end if
-              if (i==nodes%element(nd)%pos) el_vecino2=0
-            end do
-        end select
-        
-        
-        if (el_vecino == 0 .or. el_vecino2 == 0) then
-          print *, "bug in re_total::re_seepage "
-          print *,  "bug keyword: all neighbours are zeroes (don't worry if you don't understand it)"
-          print *, "contact Michal -> michalkuraz@gmail.com"
-          ERROR STOP
-        end if
-        
-        
+      edge_id = nodes%edge(nd)
+      z = retot_elevation(el_id, node_order)
 
-        do i=1, elements%border(el_vecino)%pos
-          if (elements%border(el_vecino)%data(i) == nd) then
-            if (elements%border(el_vecino)%pos < 3 .or. nodes%element(nd)%pos == 1) then
-              if (i < elements%border(el_vecino)%pos) then
-                nd_vecino = elements%border(el_vecino)%data(i+1)
-              else
-                nd_vecino = elements%border(el_vecino)%data(1)
-              end if
-              EXIT
-            else
-              if (i < elements%border(el_vecino)%pos .and. i > 1) then
-                test1 = i+1
-                test2 = i-1
-              else if (i == elements%border(el_vecino)%pos ) then
-                test1 = 1
-                test2 = i-1
-              else if (i == 1) then
-                test1 = 2
-                test2 = elements%border(el_vecino)%pos
-              end if
-              
-              if (nodes%element(elements%data(el_vecino,test1))%pos == 1) then
-                nd_vecino = elements%data(el_vecino,test1)
-              else if  (nodes%element(elements%data(el_vecino,test2))%pos == 1) then
-                nd_vecino = elements%data(el_vecino,test2)
-              else
-                print *, "bug in re_total::re_seepage, bug keyword: unable to find neighbour vecino1 "
-                print *, "(don't worry if you don't understand it)"
-                print *, "contact Michal -> michalkuraz@gmail.com"
-                ERROR STOP  
-              end if   
-              EXIT        
-            end if
-          end if
-        end do
-                
-        do i=1, elements%border(el_vecino2)%pos
-          if (elements%border(el_vecino2)%data(i) == nd) then
-            if (elements%border(el_vecino2)%pos < 3 .or. nodes%element(nd)%pos == 1) then
-              if (i < elements%border(el_vecino2)%pos) then
-                nd_vecino2 = elements%border(el_vecino2)%data(i+1)
-                if (nd_vecino2 == nd_vecino) then
-                  pos = i-1
-                  if (pos < 1) then
-                    pos = elements%border(el_vecino)%pos
-                  end if
-                  nd_vecino2 = elements%border(el_vecino2)%data(pos)
-                end if
-              else
-                nd_vecino2 = elements%border(el_vecino2)%data(1)
-                if (nd_vecino2 == nd_vecino) then
-                  pos = i-1
-                  nd_vecino2 = elements%border(el_vecino2)%data(pos)
-                end if
-              end if
-              EXIT
-            else 
-              if (i < elements%border(el_vecino2)%pos .and. i > 1) then
-                test1 = i+1
-                test2 = i-1
-              else if (i == elements%border(el_vecino2)%pos ) then
-                test1 = 1
-                test2 = i-1
-              else if (i == 1) then
-                test1 = 2
-                test2 = elements%border(el_vecino2)%pos
-              end if
-              
-              if (nodes%element(elements%data(el_vecino2,test1))%pos == 1) then
-                nd_vecino2 = elements%data(el_vecino2,test1)
-              else if  (nodes%element(elements%data(el_vecino2,test2))%pos == 1) then
-                nd_vecino2 = elements%data(el_vecino2,test2)
-              else
-                print *, "bug in re_total::re_seepage, bug keyword: unable to find neighbour vecino2 "
-                print *, "(don't worry if you don't understand it)"
-                print *, "contact Michal -> michalkuraz@gmail.com"
-                ERROR STOP  
-              end if   
-              EXIT         
-            end if
-          end if
-        end do
-        
-        points(1,:) = nodes%data(nd_vecino,:)
-        points(2,:) = nodes%data(nd_vecino2,:)
-        
-        
-        if (elements%border(el_id)%pos < 2) then
-          myel = el_id
-        else
-          myel = elements%neighbours(el_id,1)
-        end if
-        
-        do i=1, ubound(elements%data,2)
-          nd3 =  elements%data(myel, i)
-          if ( nd3 /= nd .and. nd3 /= nd_vecino .and. nd3 /= nd_vecino2) then
-            third = nodes%data(nd3,:)
-            EXIT
-          end if
-          
-          if (i == ubound(elements%data,2)) then
-            print *,  "bug in re_total::re_seepage, bug keyword: unable to find internal element node"
-            print *, "(don't worry if you don't understand it)"
-            print *, "contact Michal -> michalkuraz@gmail.com"
-            ERROR STOP  
-          end if
-        end do  
-      
-      
-        call getnormal(points, third, nvect)    
-      
+      seeping = .false.
 
-        gradn = solgrad(1)*nvect(1) + solgrad(2)*nvect(2)
-      
-      else
-     
-        if (node_order == 1) then
-          gradn = -solgrad(1)
-        else
-          gradn = solgrad(1)
+      if (allocated(pde_common%xvect)) then
+        quadpnt%type_pnt = "ndpt"
+        quadpnt%order = nd
+        quadpnt%column = 1
+        ! with preproc the total-head getval returns the pressure head h = H - elevation
+        quadpnt%preproc = .true.
+        hpres = pde_loc%getval(quadpnt)
+        quadpnt%preproc = .false.
+
+        if (abs(hpres) <= 1e-8_rkind*max(1.0_rkind, abs(z))) then
+          ! node was seeping (h = 0): keep it only while water flows out
+          seeping = .true.
+
+          ! outward normal of the seepage face at the node
+          nsum = 0
+          if (allocated(elements%bfaceid)) then
+            do ie=1, nodes%element(nd)%pos
+              el = nodes%element(nd)%data(ie)
+              do kk=1, D+1
+                if (elements%bfaceid(el,kk) /= edge_id .and. elements%bfaceid(el,kk) /= -1) cycle
+                if (elements%data(el,kk) == nd) cycle
+                fl = facet_local(kk, D)
+                if (all(elements%data(el, fl(1:D)) /= nd)) cycle
+                nsum = nsum + facet_measure(el,kk)*facet_normal(el,kk)
+              end do
+            end do
+          end if
+
+          if (any(nsum /= 0.0_rkind)) then
+            call pde_loc%getgrad(quadpnt, solgrad)
+            quadpnt%column = 1
+            call pde_loc%pde_fnc(pde_loc%order)%dispersion(pde_loc, elements%material(el_id), quadpnt, tensor=K(1:D,1:D))
+            ! outward Darcy flux through the face, q.n = -(K grad H).n
+            qn = 0
+            do j=1, D
+              qn = qn - dot_product(K(j,1:D), solgrad(1:D))*nsum(j)
+            end do
+            if (qn < 0) seeping = .false.
+          end if
+        else if (hpres >= pde_loc%bc(edge_id)%value) then
+          ! closed node reached the threshold: it starts seeping
+          seeping = .true.
         end if
-      
       end if
-     
-      edge_id = nodes%edge(elements%data(el_id, node_order))
-      
-      if (solval < pde_loc%bc(edge_id)%value .or. gradn > 0) then
+
+      if (seeping) then
+        if (present(code)) code = 4
+        if (present(value)) value = z
+      else
         if (present(code)) code = 2
         if (present(value)) value = 0
-      else 
-        if (present(code)) code = 4
-        if (present(value)) value = nodes%data(nd,drutes_config%dimen)
-      end if 
+      end if
 
-      
     end subroutine retot_seepage
     
 
@@ -785,12 +667,15 @@ module re_total
       
     end subroutine retot_atmosphericv2
     
+    !> Free drainage (unit hydraulic gradient), see geom_tools::freedrainage_flux:
+    !! value = (K e_z).n_out, positive = inflow, i.e. -K_zz (outflow) at a bottom boundary
     subroutine retot_freedrainage(pde_loc, el_id, node_order, value, code, array,bcpts) 
       use typy
       use globals
       use global_objs
       use pde_objs
       use re_globals
+      use geom_tools
 
       class(pde_str), intent(in) :: pde_loc
       integer(kind=ikind), intent(in)  :: el_id, node_order
@@ -802,38 +687,23 @@ module re_total
       real(kind=rkind), dimension(3,3) :: K
       type(integpnt_str) :: quadpnt
       integer(kind=ikind) :: layer, D
-      real(kind=rkind), dimension(3) :: gravflux
-      
-      
+
       if (present(value)) then
-	
         quadpnt%type_pnt = "ndpt"
         quadpnt%column = 2
         quadpnt%order = elements%data(el_id, node_order)
         layer = elements%material(el_id)
         D = drutes_config%dimen
         call pde_loc%pde_fnc(pde_loc%order)%dispersion(pde_loc, layer, quadpnt, tensor=K(1:D,1:D))
-        
-        select case (drutes_config%dimen)
-          case(1)
-            gravflux(1) = K(1,1) * elements%nvect_z(el_id, node_order)*(-1)
-          case(2)
-            gravflux(1) = K(2,1) * elements%nvect_x(el_id, node_order)*(-1)
-            gravflux(2) = K(2,2) * elements%nvect_z(el_id, node_order) * (-1)
-          case(3)
-            gravflux(1) = K(3,1) * elements%nvect_x(el_id, node_order)*(-1)
-            gravflux(2) = K(3,2) * elements%nvect_y(el_id, node_order) * (-1)
-            gravflux(3) = K(3,3) * elements%nvect_z(el_id, node_order)*(-1)
-
-        end select
-    
-        value = norm2(gravflux(1:D))
+        ! in 1D the vertical component of the column axis is cos(angle) of the element's material
+        value = freedrainage_flux(K(1:D,1:D), el_id, node_order, bcpts, &
+                cos1D=cos(4*atan(1.0_rkind)/180.0_rkind*vgset(elements%material(el_id))%anisoangle(1)))
       end if
       
       if (present(code)) then
         code = 2
       end if
-      
+
     end subroutine retot_freedrainage
     
     

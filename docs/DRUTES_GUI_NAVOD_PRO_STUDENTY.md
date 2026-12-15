@@ -10,6 +10,9 @@ webový prohlížeč slouží k nastavení a zobrazení výsledků.
 Názvy tlačítek a sekcí jsou v aplikaci anglicky. Hodnoty fyzikálních parametrů,
 počáteční a okrajové podmínky přebírejte ze zadání cvičení.
 
+Do konfiguračních polí i tabulek můžete psát desetinnou čárku nebo tečku,
+například `1,25` nebo `1.25`. Aplikace do konfiguračních souborů zapisuje tečku.
+
 ## 1. Přihlášení a projekt
 
 1. Otevřete adresu aplikace a klikněte na **Continue with Google**.
@@ -123,7 +126,8 @@ Po uložení se pod formulářem nabízí přechod na další stránku nebo náv
 navštívenou stránku. Označení **Return …** znamená možnost vrátit se do editoru;
 samo o sobě nepotvrzuje správnost všech jeho parametrů.
 
-Po návštěvě požadovaných editorů se zpřístupní **Save all configurations**.
+Po otevření posledního požadovaného editoru se přímo na jeho stránce zpřístupní
+**Save all configurations**. Seznam **Still to open** ukazuje, které editory zbývají.
 Před jeho použitím ověřte, že jste uložili změny na každé jednotlivé stránce.
 Toto tlačítko dokončí konfiguraci a otevře stránku pro spuštění modelu.
 

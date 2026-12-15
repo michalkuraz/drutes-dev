@@ -1019,6 +1019,8 @@ module readtools
       real(kind=rkind), dimension(:,:), intent(out) :: tensor
       real(kind=rkind), dimension(:,:), allocatable :: T
       integer(kind=ikind) :: i,j
+      real(kind=rkind), dimension(3,3) :: Ry, Rz
+      real(kind=rkind) :: tilt, azimuth
 
 
       allocate(T(drutes_config%dimen, drutes_config%dimen))
@@ -1037,11 +1039,32 @@ module readtools
           T(2,2) = cos(4.0_dprec*atan(1.0_dprec)/180.0_rkind*(angle(1)))
 
         case(3)
-          call write_log("tensors not implemented in 3D, using isotropic setup")
-          T = 0
-          do i=1,3
-            T(i,i) = 1
-          end do
+          ! angle(1): tilt of the local axes in the vertical x-z plane, the same convention as in 2D
+          !           (with angle(2) = 0 the x-z block of the tensor equals the 2D tensor)
+          ! angle(2): azimuth, rotation of the tilted axes about the vertical (z) axis, optional (0 if not given)
+          ! tensor = Rz(angle(2)) Ry(angle(1)) diag(values) Ry^T Rz^T
+          tilt = 4.0_dprec*atan(1.0_dprec)/180.0_rkind*angle(1)
+          if (ubound(angle,1) >= 2) then
+            azimuth = 4.0_dprec*atan(1.0_dprec)/180.0_rkind*angle(2)
+          else
+            azimuth = 0.0_rkind
+          end if
+
+          Ry = 0
+          Ry(1,1) = cos(tilt)
+          Ry(1,3) = sin(tilt)
+          Ry(2,2) = 1
+          Ry(3,1) = -sin(tilt)
+          Ry(3,3) = cos(tilt)
+
+          Rz = 0
+          Rz(1,1) = cos(azimuth)
+          Rz(1,2) = sin(azimuth)
+          Rz(2,1) = -sin(azimuth)
+          Rz(2,2) = cos(azimuth)
+          Rz(3,3) = 1
+
+          T = matmul(Rz, Ry)
       end select            
 
       tensor = 0

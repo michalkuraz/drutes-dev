@@ -478,7 +478,7 @@ module pde_objs
 
   end interface
   
-  public :: getgradp1, getvalp1, do_nothing
+  public :: getgradp1, getvalp1, do_nothing, barycentric
   private :: getvalp1loc
   
   type(PDE_str), dimension(:), allocatable,  public :: PDE
@@ -608,55 +608,13 @@ module pde_objs
         quadpntloc(:) = quadpnt
         quadpntloc(:)%type_pnt = "ndpt"
 
-        select case(drutes_config%dimen)
-
-          case(1)
-
-            dx = nodes%data(pts(2),1) - nodes%data(pts(1),1)
-            quadpntloc(1)%order = pts(1)
-            quadpntloc(2)%order = pts(2)
-            gradloc(1) = gradloc(1) + (getvalp1(pde_loc,quadpntloc(2)) - getvalp1(pde_loc, quadpntloc(1)))/dx
-
-          case(2)
-
-            a(1:drutes_config%dimen) = nodes%data(pts(1),:)
-            b(1:drutes_config%dimen) = nodes%data(pts(2),:)
-            c(1:drutes_config%dimen) = nodes%data(pts(3),:)
-            
-          
-            quadpntloc(1)%order = pts(1)
-            quadpntloc(2)%order = pts(2)
-            quadpntloc(3)%order = pts(3)
-        
-          
-          
-            a(3) = getvalp1(pde_loc, quadpntloc(1))
-            b(3) = getvalp1(pde_loc, quadpntloc(2))
-            c(3) = getvalp1(pde_loc, quadpntloc(3))
-            call plane_derivative(a,b,c,grad(1), grad(2))
-
-            gradloc(1:2) = gradloc(1:2) + grad
-
-          case(3)
-
-            a(1:drutes_config%dimen) = nodes%data(pts(1),:)
-            b(1:drutes_config%dimen) = nodes%data(pts(2),:)
-            c(1:drutes_config%dimen) = nodes%data(pts(3),:)
-            d(1:drutes_config%dimen) = nodes%data(pts(4),:)
-            
-            quadpntloc(:)%order = pts(:)
-            
-            a(4) = getvalp1(pde_loc, quadpntloc(1))
-            b(4) = getvalp1(pde_loc, quadpntloc(2))
-            c(4) = getvalp1(pde_loc, quadpntloc(3))
-            d(4) = getvalp1(pde_loc, quadpntloc(4))
-            
-            call hyper_planeder(a,b,c,d, grad(1), grad(2), grad(3))
-            
-            gradloc = gradloc + grad
-            
-          
-        end select
+        ! the P1 gradient on the element: sum of nodal values times the gradients of the basis functions
+        ! (elements%ders, computed in feminittools::feminit), the same for any dimension
+        do j=1, ubound(elements%data,2)
+          quadpntloc(j)%order = pts(j)
+          gradloc(1:drutes_config%dimen) = gradloc(1:drutes_config%dimen) + &
+                getvalp1(pde_loc, quadpntloc(j))*elements%ders(el, j, 1:drutes_config%dimen)
+        end do
 
       end do
       
@@ -664,6 +622,28 @@ module pde_objs
     
     end subroutine getgradp1
     
+    !> Barycentric coordinates (values of the P1 basis functions) of point x in element el, any dimension:
+    !! lambda_i(x) = delta_i1 + grad(phi_i) . (x - P_1), with grad(phi_i) = elements%ders(el,i,:).
+    !! Requires the element geometry from feminittools::feminit.
+    function barycentric(el, x) result(lambda)
+      use typy
+      use globals
+      use global_objs
+      integer(kind=ikind), intent(in) :: el
+      real(kind=rkind), dimension(:), intent(in) :: x
+      real(kind=rkind), dimension(drutes_config%dimen+1) :: lambda
+      integer(kind=ikind) :: i, D
+      real(kind=rkind), dimension(3) :: r
+
+      D = drutes_config%dimen
+      r(1:D) = x(1:D) - nodes%data(elements%data(el,1),1:D)
+      do i=1, D+1
+        lambda(i) = dot_product(elements%ders(el,i,1:D), r(1:D))
+      end do
+      lambda(1) = lambda(1) + 1.0_rkind
+
+    end function barycentric
+
     !> returns solution value for p1 approximation
 
     function getvalp1(pde_loc, quadpnt) result(val)
@@ -866,111 +846,17 @@ module pde_objs
 
             case("gqnd")
 
-              select case(drutes_config%dimen)
-
-                case(1)
-
-                  val = (ndvals(2) - ndvals(1))*gauss_points%point(quadpnt%order,1) + ndvals(1)
-
-                case(2)
-
-                  call plane_derivative((/0.0_rkind, 0.0_rkind, ndvals(1)/), (/1.0_rkind, 0.0_rkind, ndvals(2)/), (/0.0_rkind, &
-                     1.0_rkind, ndvals(3)/), xder, yder)
-                  val = ndvals(1) + xder*gauss_points%point(quadpnt%order,1) + yder*gauss_points%point(quadpnt%order,2)
-
-                case(3)
-
-                  call hyperplane_coeff([0.0_rkind,0.0_rkind, 0.0_rkind,ndvals(1)], [1.0_rkind, 0.0_rkind, 0.0_rkind,ndvals(2)], &
-                                        [0.0_rkind, 1.0_rkind, 0.0_rkind,ndvals(3)], [0.0_rkind, 0.0_rkind, 1.0_rkind,ndvals(4)], &
-                                        coeffs)
-                  val = (coeffs(1)*gauss_points%point(quadpnt%order,1) + coeffs(2)*gauss_points%point(quadpnt%order,2) + &
-                        coeffs(3)*gauss_points%point(quadpnt%order,3) + coeffs(5))/(-coeffs(4))
-
-              end select
+              ! P1 interpolation with the basis functions precomputed at the Gauss points (any dimension)
+              val = sum(ndvals(1:drutes_config%dimen+1)*base_fnc(1:drutes_config%dimen+1, quadpnt%order))
 
             case("obpt")
 
-              select case(drutes_config%dimen)
-
-                case(1)
-
-                   val = (ndvals(2) - ndvals(1))/(nodes%data(pts(2),1) - nodes%data(pts(1),1))* & 
-                   (observation_array(quadpnt%order)%xyz(1) - &
-                   nodes%data(pts(1),1)) + ndvals(1)
-
-                case(2)
-
-                  do i=1,3
-
-                    a(i,1:2) = nodes%data(pts(i),:)
-                    a(i,3) = ndvals(i)
-
-                  end do
-        
-                  call plane_derivative(a(1,:), a(2,:), a(3,:), xder, yder)
-                
-                  val = ndvals(1) + xder*(observation_array(quadpnt%order)%xyz(1) - a(1,1)) + &
-                  yder * (observation_array(quadpnt%order)%xyz(2) - a(1,2))
-
-                case(3)
-                
-                  do i=1,4
-
-                    a(i,1:3) = nodes%data(pts(i),:)
-                    a(i,4) = ndvals(i)
-
-                  end do
-                  
-                  call hyperplane_coeff(a(1,:), a(2,:), a(3,:), a(4,:), coeffs)
-                  
-                  val = (coeffs(1)*observation_array(quadpnt%order)%xyz(1) + coeffs(2)*observation_array(quadpnt%order)%xyz(2) + &
-                        coeffs(3)*observation_array(quadpnt%order)%xyz(3) + coeffs(5))/(-coeffs(4))
-                
-                  
-              end select
+              val = sum(ndvals(1:drutes_config%dimen+1)*barycentric(el, observation_array(quadpnt%order)%xyz))
 
             case("xypt")
 
-              select case(drutes_config%dimen)
+              val = sum(ndvals(1:drutes_config%dimen+1)*barycentric(el, quadpnt%xy))
 
-                case(1)
-
-                   val = (ndvals(2) - ndvals(1))/(nodes%data(pts(2),1) - nodes%data(pts(1),1))* & 
-                   (quadpnt%xy(1) - &
-                   nodes%data(pts(1),1)) + ndvals(1)
-
-                case(2)
-
-                  do i=1,3
-
-                    a(i,1:2) = nodes%data(pts(i),:)
-                    a(i,3) = ndvals(i)
-
-                  end do
-        
-                  call plane_derivative(a(1,:), a(2,:), a(3,:), xder, yder)
-                
-                  val = ndvals(1) + xder*(quadpnt%xy(1) - a(1,1)) + &
-                  yder * (quadpnt%xy(2) - a(1,2))
-                  
-                case(3)
-                
-                  do i=1,4
-
-                    a(i,1:3) = nodes%data(pts(i),:)
-                    a(i,4) = ndvals(i)
-
-                  end do
-                  
-                  call hyperplane_coeff(a(1,:), a(2,:), a(3,:), a(4,:), coeffs)
-                  
-                  val = (coeffs(1)*quadpnt%xy(1) + coeffs(2)*quadpnt%xy(2) + &
-                        coeffs(3)*quadpnt%xy(3) + coeffs(5))/(-coeffs(4))
-           
-
-              end select
-
-  
           end select
                   
         

@@ -395,15 +395,10 @@ module drutes_init
 
       integer(kind=ikind) :: i, j, k, point, dec
       real(kind=rkind), dimension(:,:), allocatable :: domain
-      real(kind=rkind), dimension(:,:,:), allocatable :: domain3D
       logical :: error_stop = .false., foundel
-      integer(kind=ikind) :: ord1, ord2, ord3, ii
+      integer(kind=ikind) :: ii
 
-      if (drutes_config%dimen < 3) then 
-        allocate(domain(ubound(elements%data,2), drutes_config%dimen))
-      else
-        allocate(domain3D(4, 3, 3))
-      end if
+      allocate(domain(ubound(elements%data,2), drutes_config%dimen))
 
       observation_array(:)%element = 0
       
@@ -416,40 +411,11 @@ module drutes_init
       do i = 1, ubound(observation_array,1)
         do j=1, elements%kolik
 
-          if (drutes_config%dimen < 3) then
-            do k=1, ubound(elements%data,2)
-              domain(k,:) = nodes%data(elements%data(j,k),:)
-            end do
-            foundel = inside(domain, observation_array(i)%xyz)
-          else
-            do k=1, ubound(elements%data,2)
-              select case(k)
-                case(1)
-                  ord1 = 1
-                  ord2 = 2
-                  ord3 = 3
-                 case(2)
-                  ord1 = 2
-                  ord2 = 3
-                  ord3 = 4
-                 case(3)
-                  ord1 = 1
-                  ord2 = 3
-                  ord3 = 4
-                 case(4)
-                  ord1 = 1
-                  ord2 = 2
-                  ord3 = 4
-                end select
-              
-                domain3D(k, 1, :) = nodes%data(elements%data(j, ord1),:)
-                domain3D(k, 2, :) = nodes%data(elements%data(j, ord2),:)
-                domain3D(k, 3, :) = nodes%data(elements%data(j, ord3),:)
-              end do
-              
-              foundel = inside3D(domain3D, observation_array(i)%xyz)
-
-            end if
+          ! element vertices; geom_tools::inside handles segments, triangles and tetrahedra
+          do k=1, ubound(elements%data,2)
+            domain(k,:) = nodes%data(elements%data(j,k),:)
+          end do
+          foundel = inside(domain, observation_array(i)%xyz)
           
             
           if (foundel) then
@@ -512,6 +478,11 @@ module drutes_init
       logical :: found
       
       D = drutes_config%dimen
+
+      if (allocated(elements%bfaceid)) then
+        call init_bcfluxes_facets()
+        RETURN
+      end if
             
       
       allocate(bcfluxes(101:maxval(nodes%edge)))
@@ -650,6 +621,76 @@ module drutes_init
 
 
     end subroutine init_bcfluxes  
+
+
+    !> Boundary flux output built from the boundary facets (elements%bfaceid), any dimension: each facet is
+    !! recorded once under its own ID, including elements with more than one boundary facet. The facet list is used
+    !! by the gradient-based flux estimate; with standard Picard the files get the conservative fluxes
+    !! (femmat::bcflux_conservative).
+    subroutine init_bcfluxes_facets()
+      use typy
+      use globals
+      use global_objs
+      use geom_tools
+      use pde_objs
+
+      integer(kind=ikind) :: el, k, id, maxid, ii, bc, i, D
+      integer(kind=ikind), dimension(3) :: fl
+      integer(kind=ikind), dimension(:), allocatable :: sizes
+      character(len=12) :: filename
+
+      D = drutes_config%dimen
+      maxid = max(maxval(nodes%edge), maxval(elements%bfaceid), 101_ikind)
+
+      allocate(bcfluxes(101:maxid))
+      allocate(sizes(101:maxid))
+
+      sizes = 0
+      do el=1, elements%kolik
+        do k=1, D+1
+          id = elements%bfaceid(el,k)
+          if (elements%bfacedup(el,k)) cycle
+          if (id >= 101) sizes(id) = sizes(id) + 1
+        end do
+      end do
+
+      do id=101, maxid
+        allocate(bcfluxes(id)%bcel(sizes(id)))
+        bcfluxes(id)%pos = 0
+      end do
+
+      do el=1, elements%kolik
+        do k=1, D+1
+          id = elements%bfaceid(el,k)
+          if (id < 101) cycle
+          if (elements%bfacedup(el,k)) cycle
+          fl = facet_local(k, D)
+          ii = bcfluxes(id)%pos + 1
+          bcfluxes(id)%pos = ii
+          bcfluxes(id)%bcel(ii)%element = el
+          bcfluxes(id)%bcel(ii)%surfnode = 0
+          bcfluxes(id)%bcel(ii)%surfnode(1:D) = elements%data(el, fl(1:D))
+          bcfluxes(id)%bcel(ii)%extnode = elements%data(el,k)
+          bcfluxes(id)%bcel(ii)%n_out = facet_normal(el, k)
+          bcfluxes(id)%bcel(ii)%area = facet_measure(el, k)
+        end do
+      end do
+
+      do i=1, ubound(pde,1)
+        allocate(pde(i)%bcflux_filename(lbound(bcfluxes,1) : ubound(bcfluxes,1)))
+      end do
+
+      do bc=lbound(bcfluxes,1), ubound(bcfluxes,1)
+        write(filename, fmt="(a,I3, a)") "out/", bc, ".flux"
+        do i=1, ubound(pde,1)
+          pde(i)%bcflux_filename(bc) = filename
+        end do
+        open(newunit=bcfluxes(bc)%fileid, file=filename, action="write", status="replace")
+        write(bcfluxes(bc)%fileid, fmt=*) "# time,        flux,            cumulative flux"
+        call flush(bcfluxes(bc)%fileid)
+      end do
+
+    end subroutine init_bcfluxes_facets
     
 !    subroutine init_bcfluxes_old()
 !      use typy

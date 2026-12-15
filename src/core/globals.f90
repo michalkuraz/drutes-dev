@@ -37,6 +37,12 @@ logical :: printedk
   integer, public :: logfile
   !> debug file unit (put there whatever you like)
   integer, public :: debugfile
+  !> tagged boundary facets read from the mesh file (gmsh lines in 2D, triangles in 3D):
+  !! bfaces(i,1:D) = node ids, bfaces(i,D+1) = boundary ID
+  integer(kind=ikind), dimension(:,:), allocatable, public :: bfaces
+  !> conservative boundary flux rate per boundary ID and PDE for the last accepted time step,
+  !! bcid_flux(ID, proc); filled by femmat::bcflux_conservative, written by postpro::write_bcfluxes
+  real(kind=rkind), dimension(:,:), allocatable, public :: bcid_flux
   !> terminal ID, the print_level sets its value
   integer, public :: terminal = 6
   logical, public :: terminal_assigned = .false.

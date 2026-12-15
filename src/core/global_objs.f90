@@ -305,6 +305,13 @@ module global_objs
     integer(kind=ikind), dimension(:), allocatable :: elpermut
     !> list of inactive elements
     type(smartarray_int) :: elinactive
+    !> boundary ID of the element facet opposite local vertex k, bfaceid(element, k) (1D: point, 2D: edge, 3D: face);
+    !! 0 = no tagged facet, -1 = boundary facet whose nodes carry different IDs (each node uses its own ID);
+    !! filled by feminittools::init_bfaces from the mesh facets or, without them, from the node IDs
+    integer(kind=ikind), dimension(:,:), allocatable :: bfaceid
+    !> .true. if the tagged facet lies inside the domain and was already assigned to the neighbouring
+    !! tetrahedron; its flux is applied and reported only once (on the first tetrahedron)
+    logical, dimension(:,:), allocatable :: bfacedup
   end type element
 
 

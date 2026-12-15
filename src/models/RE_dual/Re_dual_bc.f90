@@ -174,6 +174,7 @@ module Re_dual_bc
       use pde_objs
       use dual_globals
       use dual_por
+      use geom_tools
       
       !> takes the global pde_loc structure
       class(pde_str), intent(in) :: pde_loc 
@@ -210,19 +211,9 @@ module Re_dual_bc
         end select
 	
 	
-      	select case(D)
-          case(1)
-	  
-            value = K(1,1) * elements%nvect_z(el_id, node_order)
-          
-          case(2)	  
-            gravflux(1) = sqrt(1-elements%nvect_z(el_id, node_order)*elements%nvect_z(el_id, node_order))*K(1,2)
-            
-            gravflux(2) = elements%nvect_z(el_id, node_order)*K(2,2)
-
-            value = sqrt(gravflux(1)*gravflux(1) + gravflux(2)*gravflux(2))
-
-        end select
+        ! gravity flux through the boundary, positive = inflow (-K_zz at a bottom boundary),
+        ! see geom_tools::freedrainage_flux
+        value = freedrainage_flux(K(1:D,1:D), el_id, node_order, bcpts)
       end if
       
       if (present(code)) then

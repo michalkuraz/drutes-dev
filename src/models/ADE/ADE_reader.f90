@@ -36,6 +36,8 @@ module ADE_reader
       integer(kind=ikind) :: i, n, equipos
       real(kind=rkind) :: tmp
       real(kind=rkind), dimension(:), allocatable :: tmp_array
+      real(kind=rkind), dimension(5) :: tmp5
+      logical :: short_line
       character(len=4096) :: msg
       character(len=256) :: linetext
       character(len=8) :: ifile
@@ -99,11 +101,27 @@ module ADE_reader
       allocate(tmp_array(drutes_config%dimen + 1))
       do i=1, ubound(adepar,1)
         allocate(adepar(i)%diff_loc(drutes_config%dimen))
-        call fileread(r=tmp_array, fileid=file_contaminant, ranges=(/0.0_rkind, huge(tmp)/), errmsg=trim(msg))
-        adepar(i)%anisoangle = tmp_array(1)
-        adepar(i)%diff_loc = tmp_array(2:drutes_config%dimen + 1)
         allocate(adepar(i)%diff(drutes_config%dimen, drutes_config%dimen))
-        call set_tensor(adepar(i)%diff_loc, (/adepar(i)%anisoangle/), adepar(i)%diff)
+
+        ! 3D: optionally two angles (tilt in the x-z plane, azimuth about the vertical axis), i.e.
+        ! "angle1 angle2 D_11 D_22 D_33"; one angle (azimuth = 0) is still accepted
+        if (drutes_config%dimen == 3) then
+          call fileread(r=tmp5, fileid=file_contaminant, errmsg=trim(msg), checklen=.TRUE., noexit=.TRUE., eof=short_line)
+        else
+          short_line = .true.
+        end if
+
+        if (.not. short_line) then
+          if (any(tmp5(3:5) < 0.0_rkind)) call file_error(file_contaminant, trim(msg))
+          adepar(i)%anisoangle = tmp5(1)
+          adepar(i)%diff_loc = tmp5(3:5)
+          call set_tensor(adepar(i)%diff_loc, tmp5(1:2), adepar(i)%diff)
+        else
+          call fileread(r=tmp_array, fileid=file_contaminant, ranges=(/0.0_rkind, huge(tmp)/), errmsg=trim(msg))
+          adepar(i)%anisoangle = tmp_array(1)
+          adepar(i)%diff_loc = tmp_array(2:drutes_config%dimen + 1)
+          call set_tensor(adepar(i)%diff_loc, (/adepar(i)%anisoangle/), adepar(i)%diff)
+        end if
       end do
       
       call read_sep(file_contaminant)

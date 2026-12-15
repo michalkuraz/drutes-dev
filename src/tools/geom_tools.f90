@@ -25,6 +25,8 @@ module geom_tools
   public :: inside
   public :: inside_shoot
   public :: inside3D
+  public :: freedrainage_flux
+  public :: facet_local, facet_measure, facet_normal
   public :: triarea
   public :: tetravol
   public :: dist
@@ -140,6 +142,8 @@ module geom_tools
   end function get_layer
   
   
+  !> coordinates of an integration point; Gauss points use the affine map of the reference simplex,
+  !! x = sum_i phi_i(gauss point) P_i, the same for any dimension
   subroutine getcoor(quadpnt, array)
 
     use typy
@@ -149,138 +153,19 @@ module geom_tools
     
     type(integpnt_str), intent(in) :: quadpnt
     real(kind=rkind), dimension(:), intent(out) :: array
-    integer(kind=ikind), dimension(3) :: nd
-    integer(kind=ikind) :: el, i
-    real(kind=rkind) :: dist1, dist2, r1, r2, k1, k2, q1, q2
-    real(kind=rkind), dimension(2) :: r,k,q,d
-    real(kind=rkind), dimension(3,2) :: triagpnt
-    real(kind=rkind), dimension(2,2) :: midpnt
-    logical, dimension(2) :: vert 
+    integer(kind=ikind) :: el, i, D
      
+    D = drutes_config%dimen
     
     select case(quadpnt%type_pnt)
 
       case("gqnd")
 
-      select case (drutes_config%dimen)
-
-        case(1)
-
-          el = quadpnt%element
-          nd(1:2) = elements%data(el,1:2)
-          dist1 = nodes%data(nd(2),1) - nodes%data(nd(1),1)
-          array(1) = nodes%data(nd(1),1) + dist1*gauss_points%point(quadpnt%order,1)
-
-        case(2)
-         
-          ! triag scheme	  
-          ! 	   triag(3)
-          !          |\ 
-          ! 	       | \ 
-          ! 	       |  \
-          ! 	       |   \
-          ! 	       |    \
-          ! 	       |     \
-          ! 	       |      \
-          ! 	       |       \
-          ! midpnt(1)|...x    \
-          ! 	       |   .     \
-          !      d(1)|   .      \
-          ! 	       |   . d(2)  \
-          ! triag(1) -------------\ triag(2)
-          ! 	       midpnt(2)
-          
-        
-          vert = .false.
-          el = quadpnt%element
-
-          do i=1,3
-
-            triagpnt(i,:) = nodes%data(elements%data(el,i),:)
-
-          end do
-
-          d(1) = dist(triagpnt(1,:), triagpnt(3,:))
-          d(2) = dist(triagpnt(1,:), triagpnt(2,:))
-          !z distance on unit triangle
-          r(1) = gauss_points%point(quadpnt%order,2)
-          !x distance on unit triangle
-          r(2) = gauss_points%point(quadpnt%order,1)
-          
-          midpnt(1,:) = triagpnt(1,:) + (triagpnt(3,:) - triagpnt(1,:)) * r(1)
-          
-          midpnt(2,:) = triagpnt(1,:) + (triagpnt(2,:) - triagpnt(1,:)) * r(2)
-          
-          if (abs(midpnt(2,1)-triagpnt(1,1)) > 100*epsilon(k1) ) then
-
-            k(1) = (midpnt(2,2) - triagpnt(1,2))/(midpnt(2,1)-triagpnt(1,1))
-
-          else
-
-            vert(1) = .true.
-
-          end if
-          
-          if (abs(midpnt(1,1)-triagpnt(1,1)) > 100*epsilon(k1) ) then
-
-            k(2) = (midpnt(1,2) - triagpnt(1,2))/(midpnt(1,1)-triagpnt(1,1))
-
-          else
-
-            vert(2) = .true.
-
-          end if
-          
-          where (.not.(vert))
-            q(:) = midpnt(:,2) - k(:)*midpnt(:,1)
-
-          end where
-          
-    ! 	    print *, "----beg-------"
-    ! 	    print *, midpnt(1,:)
-    ! 	    print *, midpnt(2,:)
-    ! 	    print *, k
-    ! 	    print *, vert
-    ! 	    print *, "-----end-----"
-          
-          
-          if (.not. vert(1) .and. .not. vert(2)) then
-
-            array(1) = (q(1)- q(2))/(k(2)-k(1))
-
-            if (abs(k(1) - k(2)) <= epsilon(k1)) then
-
-              print *, "there must be a bug, both lines have equal tangent, or your mesh is really bad"
-              print *, "interrupted from geom_tools::getcoor"
-              ERROR STOP
-
-            end if
-
-            array(2) = k(1)*array(1) + q(1)
-
-          else
-
-            if (vert(1) .and. .not. (vert(2))) then
-
-              array(1) = midpnt(1,1)
-              array(2) = midpnt(2,2) + k(2)*(midpnt(1,1)-midpnt(2,1))
-
-            else if (.not.vert(1) .and. (vert(2))) then
-
-              array(1) = midpnt(2,1)
-              array(2) = midpnt(1,2) + k(1)*(midpnt(2,1) - midpnt(1,1))
-
-            else if ( vert(1) .and. vert(2) ) then
-
-              print *, "there must be a bug, both lines are vertical"
-              print *, "interrupted from geom_tools::getcoor"
-              ERROR STOP
-
-            end if
-
-          end if   
-
-        end select
+        el = quadpnt%element
+        array(1:D) = 0
+        do i=1, D+1
+          array(1:D) = array(1:D) + base_fnc(i, quadpnt%order)*nodes%data(elements%data(el,i),1:D)
+        end do
 
       case("obpt")
 
@@ -288,7 +173,6 @@ module geom_tools
 
       case("xypt")
 
-        print *, quadpnt%xy, ubound(array,1)
         array = quadpnt%xy
 
       case("ndpt")
@@ -875,6 +759,13 @@ module geom_tools
     end if
 
 
+    if (dimen_loc == 3 .and. size(domain, 1) == 4 .and. size(domain, 2) == 3) then
+
+      true = inside_tet(domain, bod, atboundary)
+      return
+
+    end if
+
     if (dimen_loc /= 2 .or. size(domain, 1) /= 3) then
 
       true = inside_shoot(domain, bod, atboundary, dimen_input)
@@ -945,6 +836,112 @@ module geom_tools
 
 
   end function inside
+
+
+  !> Point-in-tetrahedron test, the 3D counterpart of the barycentric test in inside().
+  !! domain(4,3) holds the vertex coordinates. Points on faces, edges and vertices count as inside
+  !! (atboundary is then .true.). Tolerances follow inside(): coordinates are scaled by the element
+  !! size and the admissible error is derived from roundoff, not from a fixed length.
+  function inside_tet(domain, bod, atboundary) result(true)
+
+    use typy
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    real(kind=rkind), dimension(:, :), intent(in) :: domain
+    real(kind=rkind), dimension(:), intent(in) :: bod
+    logical, intent(out), optional :: atboundary
+    logical :: true
+    real(kind=rkind), dimension(3) :: u, v, w, r
+    real(kind=rkind), dimension(4) :: weights
+    real(kind=rkind) :: scale, coordscale, coordtol, det, deterr, tol, roundoff
+
+    true = .false.
+
+    if (present(atboundary)) then
+
+      atboundary = .false.
+
+    end if
+
+    if (size(domain, 1) /= 4 .or. size(domain, 2) /= 3 .or. size(bod) < 3) then
+
+      return
+
+    end if
+
+    if (.not. all(ieee_is_finite(domain)) .or. .not. all(ieee_is_finite(bod(1:3)))) then
+
+      return
+
+    end if
+
+    coordscale = max(maxval(abs(domain)), maxval(abs(bod(1:3))))
+    coordtol = 8*epsilon(1.0_rkind)*coordscale
+
+    ! cheap bounding-box rejection
+    if (any(bod(1:3) < minval(domain, dim=1) - coordtol) .or. any(bod(1:3) > maxval(domain, dim=1) + coordtol)) then
+
+      return
+
+    end if
+
+    u = domain(2, :) - domain(1, :)
+    v = domain(3, :) - domain(1, :)
+    w = domain(4, :) - domain(1, :)
+    r = bod(1:3) - domain(1, :)
+    scale = max(maxval(abs(u)), maxval(abs(v)), maxval(abs(w)))
+
+    if (.not. ieee_is_finite(scale) .or. scale <= tiny(scale)) then
+
+      return
+
+    end if
+
+    u = u/scale
+    v = v/scale
+    w = w/scale
+    r = r/scale
+    roundoff = 8*epsilon(1.0_rkind)*max(1.0_rkind, coordscale/scale)
+    det = triple(u, v, w)
+    deterr = 16*epsilon(1.0_rkind)*abstriple(u, v, w) + &
+             8*roundoff*(sum(abs(u)) + sum(abs(v)) + sum(abs(w)))
+    ! A collapsed (sliver) or numerically unresolved tetrahedron has no reliable interior.
+
+    if (abs(det) <= deterr) then
+
+      return
+
+    end if
+
+    weights(2) = triple(r, v, w)/det
+    weights(3) = triple(u, r, w)/det
+    weights(4) = triple(u, v, r)/det
+    weights(1) = 1 - weights(2) - weights(3) - weights(4)
+    tol = (64*epsilon(1.0_rkind) + 8*roundoff*(1 + maxval(abs(r))))/abs(det)
+    true = all(weights >= -tol) .and. all(weights <= 1 + tol)
+
+    if (present(atboundary)) then
+
+      atboundary = true .and. any(abs(weights) <= tol)
+
+    end if
+
+    contains
+
+      pure function triple(a, b, c) result(t)
+        real(kind=rkind), dimension(3), intent(in) :: a, b, c
+        real(kind=rkind) :: t
+        t = a(1)*(b(2)*c(3) - b(3)*c(2)) - a(2)*(b(1)*c(3) - b(3)*c(1)) + a(3)*(b(1)*c(2) - b(2)*c(1))
+      end function triple
+
+      !> sum of the absolute values of the six products in triple(), used for the roundoff bound
+      pure function abstriple(a, b, c) result(t)
+        real(kind=rkind), dimension(3), intent(in) :: a, b, c
+        real(kind=rkind) :: t
+        t = abs(a(1)*b(2)*c(3)) + abs(a(1)*b(3)*c(2)) + abs(a(2)*b(1)*c(3)) + &
+            abs(a(2)*b(3)*c(1)) + abs(a(3)*b(1)*c(2)) + abs(a(3)*b(2)*c(1))
+      end function abstriple
+
+  end function inside_tet
 
   !> Original random-ray containment, retained for comparison and non-triangles.
 
@@ -1121,115 +1118,33 @@ module geom_tools
   end function inside_shoot
   
   
+  !> Point-in-tetrahedron test for the face array built in drutes_init::init_observe:
+  !! volume(face, vertex, xyz) with faces (1,2,3), (2,3,4), (1,3,4), (1,2,4).
+  !! The former ray-shooting implementation was replaced by the barycentric test inside_tet().
   function inside3D(volume, bod) result(true)
 
     use typy
-    use linalg
-    use debug_tools
-    use core_tools
-    
+
     real(kind=rkind), dimension(:,:,:), intent(in) :: volume
     real(kind=rkind), dimension(:), intent(in) :: bod
     logical :: true
 
-    real(kind=rkind), dimension(3) :: inter
-    real(kind=rkind), dimension(4) :: coeff
-    real(kind=rkind), dimension(3,2) :: domain2D
-    logical :: fail, hit
-    integer(kind=ikind) :: pt, surf, bang
-    real(kind=rkind) :: t, xder, yder
-    real(kind=rkind), dimension(2) :: A, B, C
-    
-    integer(kind=ikind) :: i
-    
-    if (ubound(volume,2) /= 3 ) then
+    real(kind=rkind), dimension(4,3) :: vertices
 
-      print *, "the volume must be surrounded by triangles, typicaly Delauney triangulation"
+    if (ubound(volume,1) /= 4 .or. ubound(volume,2) /= 3 .or. ubound(volume,3) /= 3) then
+
+      print *, "inside3D expects the 4 triangular faces of a tetrahedron, each given by 3 points with 3 coordinates"
       print *, "exited from geom_tools::inside3D"
       ERROR STOP
 
     end if
-    
-    if (ubound(volume,3) /= 3 ) then
 
-      print *, "points in 3D must have three coordinates"
-      print *, "exited from geom_tools::inside3D"
-      ERROR STOP
+    ! vertices 1, 2, 3 from face (1,2,3), vertex 4 from face (2,3,4)
+    vertices(1:3, :) = volume(1, 1:3, :)
+    vertices(4, :) = volume(2, 3, :)
 
-    end if
-    
+    true = inside_tet(vertices, bod)
 
-    bang = 0
-
-    do surf=1, ubound(volume,1)
-
-      call plane_coeff(volume(surf, :, :), coeff)
-      
-      
-  
-      inter(1) = bod(1)
-      inter(3) = bod(3)
-
-      if (abs(coeff(2)) > 1e3*epsilon(coeff(2))) then
-
-        t = (coeff(1)*bod(1) + coeff(2)*bod(2) + coeff(3)*bod(3)  + coeff(4))/coeff(2)
-        inter(2) = bod(2) + t
-          
-          if (inter(2) >= bod(2)) then
-         
-            do pt=1,3
-
-              domain2D(pt,:) = [volume(surf, pt, 1), volume(surf, pt, 3)]
-
-            end do
-
-            if (inside(domain2D, [inter(1), inter(3)], dimen_input = 2_ikind)) bang = bang + 1
-
-          end if
-
-        else
-
-          if (abs(inter(1) - volume(surf, 1, 1)) < epsilon(t) .and. abs(inter(1) - volume(surf, 2, 1)) < epsilon(t) .and. &
-              abs(inter(1) - volume(surf, 3, 1)) < epsilon(t)) then
-           
-            do pt=1,3
-
-              domain2D(pt,:) = [volume(surf, pt, 2), volume(surf, pt, 3)]
-
-            end do 
-         
-            if (inside(domain2D, [inter(2), inter(3)], dimen_input = 2_ikind)) then
-
-              true = .true.
-              RETURN
-
-            end if
-
-          end if
-
-        end if
-
-      end do
-            
-        
-        
-        
-        
-        
-        
-          
-    
-    if (modulo(bang, 2_ikind) /= 0) then
-
-      true = .true.
-
-    else
-
-      true = .false.
-
-    end if
-    
-  
   end function inside3D
   
   subroutine shoot(bod, k, domain, inter, valid)
@@ -2502,5 +2417,142 @@ module geom_tools
     
 
     
+
+  !> Local vertex indices of facet k of a simplex element in dimension D: the facet opposite vertex k
+  !! (1D: a point, 2D: an edge, 3D: a triangle), ordered ascending.
+  pure function facet_local(k, D) result(fl)
+    use typy
+    integer(kind=ikind), intent(in) :: k, D
+    integer(kind=ikind), dimension(3) :: fl
+    integer(kind=ikind) :: j, n
+
+    fl = 0
+    n = 0
+    do j=1, D+1
+      if (j /= k) then
+        n = n + 1
+        fl(n) = j
+      end if
+    end do
+
+  end function facet_local
+
+
+  !> Measure of facet k of element el: 1 in 1D (unit cross section), length in 2D, area in 3D.
+  function facet_measure(el, k) result(m)
+    use typy
+    use globals
+    use global_objs
+    integer(kind=ikind), intent(in) :: el, k
+    real(kind=rkind) :: m
+    integer(kind=ikind), dimension(3) :: fl
+    integer(kind=ikind) :: D
+
+    D = drutes_config%dimen
+    fl = facet_local(k, D)
+    select case(D)
+      case(1)
+        m = 1.0_rkind
+      case(2)
+        m = dist(nodes%data(elements%data(el,fl(1)),:), nodes%data(elements%data(el,fl(2)),:))
+      case(3)
+        m = triarea(nodes%data(elements%data(el,fl(1)),:), nodes%data(elements%data(el,fl(2)),:), &
+                    nodes%data(elements%data(el,fl(3)),:))
+    end select
+
+  end function facet_measure
+
+
+  !> Outward unit normal of facet k of element el (pointing away from the opposite vertex k).
+  function facet_normal(el, k) result(nout)
+    use typy
+    use globals
+    use global_objs
+    integer(kind=ikind), intent(in) :: el, k
+    real(kind=rkind), dimension(3) :: nout
+    integer(kind=ikind), dimension(3) :: fl
+    integer(kind=ikind) :: D
+
+    D = drutes_config%dimen
+    fl = facet_local(k, D)
+    nout = 0
+    select case(D)
+      case(1)
+        nout(1) = sign(1.0_rkind, nodes%data(elements%data(el,fl(1)),1) - nodes%data(elements%data(el,k),1))
+      case(2)
+        nout(1:2) = get_normals2D(nodes%data(elements%data(el,fl(1)),:), nodes%data(elements%data(el,fl(2)),:), &
+                                  nodes%data(elements%data(el,k),:))
+      case(3)
+        nout = get_normals3D(nodes%data(elements%data(el,fl(1)),:), nodes%data(elements%data(el,fl(2)),:), &
+                             nodes%data(elements%data(el,fl(3)),:), nodes%data(elements%data(el,k),:))
+    end select
+
+  end function facet_normal
+
+
+  !> Free-drainage (unit hydraulic gradient) boundary flux at a boundary node, for any dimension.
+  !! The flux is the gravity flux q = -K grad(z); the result follows the Neumann convention of
+  !! fem_tools::in2global (positive = inflow): value = -q.n_out = (K e_z).n_out, with n_out the outward
+  !! unit normal of the boundary facet. At a bottom boundary this gives -K_zz.
+  !! The facet is taken from bcpts (extpt = local index of the vertex opposite the facet); without bcpts
+  !! the element's first tagged facet containing the node is used (elements%bfaceid), and for meshes without
+  !! facet information (ADEnc) the stored vertical normal component.
+  !! In 1D the vertical component of the column axis is cos(angle); cos1D overrides the global 1D angle.
+  function freedrainage_flux(K, el_id, node_order, bcpts, cos1D) result(value)
+    use typy
+    use globals
+    use global_objs
+    use globals1D
+    use pde_objs
+
+    real(kind=rkind), dimension(:,:), intent(in) :: K
+    integer(kind=ikind), intent(in) :: el_id, node_order
+    type(bcpts_str), intent(in), optional :: bcpts
+    real(kind=rkind), intent(in), optional :: cos1D
+    real(kind=rkind) :: value
+
+    integer(kind=ikind) :: D, kk, ext
+    real(kind=rkind), dimension(3) :: nout
+
+    D = drutes_config%dimen
+    nout = 0
+    ext = 0
+
+    if (present(bcpts)) then
+      if (bcpts%extpt > 0 .and. bcpts%extpt <= D+1 .and. bcpts%extpt /= node_order) ext = bcpts%extpt
+    end if
+
+    if (ext == 0 .and. allocated(elements%bfaceid)) then
+      do kk=1, D+1
+        if (kk /= node_order .and. elements%bfaceid(el_id, kk) /= 0) then
+          ext = kk
+          EXIT
+        end if
+      end do
+    end if
+
+    if (ext == 0 .and. D == 1) ext = 3 - node_order
+
+    if (ext > 0) then
+      nout = facet_normal(el_id, ext)
+    else if (D == 2) then
+      ! no facet information (ADEnc meshes): the stored normal is the inner one, vertical component only
+      nout(2) = -elements%nvect_z(el_id, node_order)
+    end if
+
+    select case (D)
+      case(1)
+        if (present(cos1D)) then
+          value = K(1,1)*cos1D*nout(1)
+        else
+          value = K(1,1)*cos(4*atan(1.0_rkind)/180.0_rkind*angle_1D)*nout(1)
+        end if
+      case(2)
+        value = K(1,2)*nout(1) + K(2,2)*nout(2)
+      case(3)
+        value = K(1,3)*nout(1) + K(2,3)*nout(2) + K(3,3)*nout(3)
+    end select
+
+  end function freedrainage_flux
 
 end module geom_tools

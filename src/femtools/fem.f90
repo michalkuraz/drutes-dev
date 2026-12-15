@@ -152,7 +152,11 @@ module fem
           time = time + time_step
 
           call write_obs()
-          if (solve_bcfluxes) call write_bcfluxes()
+          if (solve_bcfluxes) then
+            ! conservative fluxes need the standard Picard storage of time levels (results_extractor)
+            if (drutes_config%it_method == 0) call bcflux_conservative()
+            call write_bcfluxes()
+          end if
 
           if (printtime) then
 

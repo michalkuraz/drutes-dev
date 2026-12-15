@@ -502,6 +502,14 @@ module postpro
       
 
       integflux = 0
+
+      if (allocated(bcid_flux)) then
+        ! conservative fluxes from the residual of the discrete equations (femmat::bcflux_conservative)
+        do bc = lbound(bcfluxes,1), ubound(bcfluxes,1)
+          if (bc >= lbound(bcid_flux,1) .and. bc <= ubound(bcid_flux,1)) integflux(bc, :) = bcid_flux(bc, :)
+        end do
+      else
+
       do bc = lbound(bcfluxes,1), ubound(bcfluxes,1)
         sumarea = 0
         do surfel = 1, bcfluxes(bc)%pos
@@ -525,6 +533,8 @@ module postpro
         end do
 
       end do
+
+      end if
             
 
       cumflux = cumflux + integflux*time_step          
@@ -1153,7 +1163,8 @@ module postpro
           do jj=1, ubound(gauss_points%weight,1)
             quadpnt%order = jj
             call pde(proc)%flux(layer, quadpnt, vector_out=flux_tmp(1:D))
-            flux = flux + flux_tmp*gauss_points%weight(jj)
+            ! only the first D components exist
+            flux(1:D) = flux(1:D) + flux_tmp(1:D)*gauss_points%weight(jj)
           end do
           flux = flux / gauss_points%area
         else

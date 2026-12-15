@@ -1119,16 +1119,11 @@ module RE_constitutive
       
       
       
-      select case(drutes_config%dimen)
-        case(1)
-          if (pts(1,2)-pts(1,1) > 0) then
-            dKdz = (pts(2,2)-pts(2,1))/(pts(1,2)-pts(1,1))
-          else
-            dKdz = (pts(2,1)-pts(2,2))/(pts(1,1)-pts(1,2))
-          end if
-        case(2)
-          call plane_derivative(pts(1,:), pts(2,:), pts(3,:), dKdx, dKdz)
-      end select
+      ! vertical derivative of K_zz on the element (P1 interpolation of the nodal values, any dimension)
+      dKdz = 0
+      do i=1, ubound(elements%data,2)
+        dKdz = dKdz + pts(D+1,i)*elements%ders(quadpnt%element, i, D)
+      end do
       
       dKdz = -dKdz
 	

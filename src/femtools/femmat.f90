@@ -27,6 +27,7 @@ module femmat
   private :: results_extractor
   private :: results_eraser
   public :: assemble_mat
+  public :: bcflux_conservative
   
 
   contains
@@ -332,6 +333,162 @@ module femmat
     end subroutine assemble_mat
     
     
+    !> Conservative boundary fluxes for the time step that has just been accepted (any dimension).
+    !!
+    !! The element matrices are rebuilt at the converged solution, exactly as in assemble_mat, and the residual
+    !! R_i = sum_e (A_e u_e - b_e)_i of the discrete equations is taken at the boundary nodes. R_i/dt is the
+    !! flux the scheme exchanged through node i (negative = inflow, the sign used in the .flux files).
+    !! The contributions of the flux facets (Neumann, free drainage, ...) are known per facet and go to the
+    !! facet's boundary ID; what remains at a node (the Dirichlet or seepage reaction, plus the Picard residual)
+    !! goes to the node's ID. The sum over all IDs therefore equals the change of storage in the scheme.
+    !! Must be called after results_extractor (xvect(:,4) = previous time level, solution = new level)
+    !! and after time was advanced by time_step.
+    subroutine bcflux_conservative()
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use capmat
+      use stiffmat
+      use geom_tools
+
+      integer(kind=ikind) :: i, j, k, ll, proc, limits, kk, kkk, nd, m, maxid, facecode, savededge, D, idf
+      integer(kind=ikind), dimension(3) :: facend
+      real(kind=rkind) :: value, facearea, faceval, savedtime
+      real(kind=rkind), dimension(:), allocatable :: unew, rloc
+      real(kind=rkind), dimension(:,:), allocatable :: rnode, known
+      logical, dimension(:), allocatable :: bcelement
+      integer(kind=ikind), dimension(:), allocatable :: bccode
+      type(bcpts_str) :: bcpts
+
+      if (.not. allocated(elements%bfaceid)) return
+
+      D = drutes_config%dimen
+      maxid = max(maxval(nodes%edge), maxval(elements%bfaceid), 101_ikind)
+
+      if (allocated(bcid_flux)) then
+        if (ubound(bcid_flux,1) /= maxid .or. ubound(bcid_flux,2) /= ubound(pde,1)) deallocate(bcid_flux)
+      end if
+      if (.not. allocated(bcid_flux)) allocate(bcid_flux(101:maxid, ubound(pde,1)))
+      bcid_flux = 0
+
+      limits = ubound(stiff_mat,1)/ubound(pde,1)
+      allocate(unew(ubound(stiff_mat,1)), rloc(ubound(stiff_mat,1)), bccode(ubound(stiff_mat,1)))
+      allocate(rnode(nodes%kolik, ubound(pde,1)), known(nodes%kolik, ubound(pde,1)))
+      allocate(bcpts%border(D))
+      rnode = 0
+      known = 0
+
+      ! elements that touch the boundary
+      allocate(bcelement(elements%kolik))
+      do i=1, elements%kolik
+        bcelement(i) = any(nodes%edge(elements%data(i,:)) > 100)
+      end do
+
+      ! the solver evaluated the boundary values at the beginning of the step
+      savedtime = time
+      time = time - time_step
+
+      do i=1, elements%kolik
+
+        if (.not. bcelement(i)) cycle
+
+        if (allocated(pde(1)%assembly_mask)) then
+          if (.not. pde(1)%assembly_mask(i)) cycle
+        end if
+
+        pde_common%current_el = i
+
+        do proc=1, ubound(pde,1)
+          do j=1+(proc-1)*limits, ubound(elements%data,2) + (proc-1)*limits
+            ll = j - (proc-1)*limits
+            nd = elements%data(i,ll)
+            k = pde(proc)%permut(nd)
+            if (k > 0) then
+              elnode_prev(j) = pde_common%xvect(k,4)
+            else
+              if (associated(pde(proc)%boundary_history)) then
+                value = pde(proc)%boundary_history(i, ll, 1_ikind)
+              else
+                call pde(proc)%bc(nodes%edge(nd))%value_fnc(pde(proc), i, ll, value)
+              end if
+              elnode_prev(j) = value
+            end if
+            unew(j) = pde(proc)%solution(nd)
+            if (nodes%edge(nd) > 100) then
+              call pde(proc)%bc(nodes%edge(nd))%value_fnc(pde(proc), i, ll, code=bccode(j))
+            else
+              bccode(j) = 0
+            end if
+          end do
+        end do
+
+        call build_bvect(i, time_step)
+        call build_stiff_np(i, time_step)
+        call pde_common%time_integ(i)
+        call apply_element_stabilization(i, time_step)
+        stiff_mat = stiff_mat + cap_mat
+
+        rloc = matmul(stiff_mat, unew) - bside
+
+        do proc=1, ubound(pde,1)
+          do ll=1, ubound(elements%data,2)
+            nd = elements%data(i,ll)
+            rnode(nd, proc) = rnode(nd, proc) + rloc(ll + (proc-1)*limits)
+          end do
+        end do
+
+        ! known contributions of the flux facets, the same integration as in fem_tools::in2global
+        do proc=1, ubound(pde,1)
+          do kk=1, D+1
+            m = elements%bfaceid(i, kk)
+            if (m == 0) cycle
+            if (elements%bfacedup(i, kk)) cycle
+            if (m > 0) then
+              if (m < lbound(pde(proc)%bc,1) .or. m > ubound(pde(proc)%bc,1)) cycle
+            end if
+            facend = facet_local(kk, D)
+            facearea = facet_measure(i, kk)
+            bcpts%border = facend(1:D)
+            bcpts%extpt = kk
+            do kkk=1, D
+              ll = facend(kkk)
+              if (bccode(ll + (proc-1)*limits) == 1 .or. bccode(ll + (proc-1)*limits) == 4) cycle
+              nd = elements%data(i, ll)
+              savededge = nodes%edge(nd)
+              if (m > 0) then
+                nodes%edge(nd) = m
+              else if (savededge <= 100) then
+                cycle
+              end if
+              idf = nodes%edge(nd)
+              call pde(proc)%bc(idf)%value_fnc(pde(proc), i, ll, code=facecode)
+              if (facecode == 2) then
+                call pde(proc)%bc(idf)%value_fnc(pde(proc), element=i, node=ll, value=faceval, bcpts=bcpts)
+                bcid_flux(idf, proc) = bcid_flux(idf, proc) - faceval*facearea/D
+                known(nd, proc) = known(nd, proc) - faceval*facearea/D
+              end if
+              nodes%edge(nd) = savededge
+            end do
+          end do
+        end do
+
+      end do
+
+      time = savedtime
+
+      ! remainder (Dirichlet or seepage reaction) goes to the node's boundary ID
+      do proc=1, ubound(pde,1)
+        do nd=1, nodes%kolik
+          if (nodes%edge(nd) > 100) then
+            bcid_flux(nodes%edge(nd), proc) = bcid_flux(nodes%edge(nd), proc) + rnode(nd, proc)/time_step - known(nd, proc)
+          end if
+        end do
+      end do
+
+    end subroutine bcflux_conservative
+
+
     subroutine results_extractor()
 
       use typy

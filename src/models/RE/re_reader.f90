@@ -194,6 +194,7 @@ module re_reader
         "       Obviously for 2D problem there must be exactly only Kxx and Kzz value, analogicaly for 1D problem", &
         new_line("a") , &
         "       for 2D problem supply only 1 angle, for 3D problem supply 2 angles, and", new_line("a"), &
+        "       (3D: 1st angle = tilt in the x-z plane as in 2D, 2nd angle = azimuth about the vertical axis)", new_line("a"), &
         "       for 1D problem the angle value defines the angle between the VERTICAL and the flow trajectory", new_line("a"), &
         "       (carefull some other softwares consider HORIZONTAL!!)"
         

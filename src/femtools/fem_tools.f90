@@ -55,6 +55,9 @@ module fem_tools
     integer(kind=ikind), dimension(:), allocatable, save :: fin
     integer(kind=ikind) :: space_dim, space_i, kk, kkk, extpt
     real(kind=rkind), dimension(3,3) :: d
+    integer(kind=ikind), dimension(3) :: facend
+    integer(kind=ikind) :: facecode, savededge
+    real(kind=rkind) :: facearea, faceval
     real(kind=rkind) :: tmp   
     real(kind=rkind), dimension(3) :: tmpdata
     integer(kind=ikind), dimension(:), allocatable, save :: neumann
@@ -89,11 +92,57 @@ module fem_tools
           m = nodes%edge(j)
           call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id,i,code=bc(i+iproc*limits))
         else
-          bc(i) = 0
+          bc(i+iproc*limits) = 0
         end if
       end do
     end do
 
+    if (allocated(elements%bfaceid)) then
+      ! Flux conditions are integrated per boundary facet (elements%bfaceid, see feminittools::init_bfaces),
+      ! the same for any dimension: the facet opposite local vertex kk has measure |F| (1 in 1D, a length in 2D,
+      ! an area in 3D) and each of its D nodes receives value*|F|/D. Each facet uses its own boundary ID, so a node
+      ! on several flux facets collects all of them; Dirichlet-type nodes keep their condition.
+      ! The boundary functions read the ID from nodes%edge, so it is set to the facet ID for the call and restored.
+      ! Facets with nodes of different IDs (bfaceid = -1) use the node's own ID.
+      neumann = 0
+      extpt = 0
+      do iproc=0, ubound(pde,1)-1
+        do kk=1, drutes_config%dimen+1
+          m = elements%bfaceid(el_id, kk)
+          if (m == 0) cycle
+          if (elements%bfacedup(el_id, kk)) cycle
+          if (m > 0) then
+            if (m < lbound(pde(iproc+1)%bc,1) .or. m > ubound(pde(iproc+1)%bc,1)) cycle
+          end if
+          facend = facet_local(kk, int(drutes_config%dimen, ikind))
+          facearea = facet_measure(el_id, kk)
+          bcpts%border(1:drutes_config%dimen) = facend(1:drutes_config%dimen)
+          bcpts%extpt = kk
+          do kkk=1, drutes_config%dimen
+            i = facend(kkk)
+            if (bc(i+iproc*limits) == 1 .or. bc(i+iproc*limits) == 4) cycle
+            j = elements%data(el_id, i)
+            savededge = nodes%edge(j)
+            if (m > 0) then
+              nodes%edge(j) = m
+            else if (savededge <= 100) then
+              cycle
+            end if
+            call pde(iproc+1)%bc(nodes%edge(j))%value_fnc(pde(iproc+1), el_id, i, code=facecode)
+            if (facecode == 2) then
+              call pde(iproc+1)%bc(nodes%edge(j))%value_fnc(pde(iproc+1), element=el_id, node=i, value=faceval, &
+                                                             bcpts=bcpts)
+              bcval(i+iproc*limits,1) = bcval(i+iproc*limits,1) + faceval*facearea/drutes_config%dimen
+              surface(i+iproc*limits) = 1.0_rkind
+              bc(i+iproc*limits) = 2
+            end if
+            nodes%edge(j) = savededge
+          end do
+        end do
+      end do
+
+    else
+      ! node-based assembly for meshes without facet information (ADEnc manages its node IDs itself)
     select case(drutes_config%dimen)
       case(1)
         surface = 1
@@ -141,47 +190,12 @@ module fem_tools
             end do
           end if
         end do
-      case(3)
-        do iproc=0, ubound(pde,1)-1
-          locneu = 1
-          do i=1, limits
-            if (bc(i+iproc*limits) == 2) then
-              neumann(locneu) = i
-              locneu = locneu + 1
-            end if
-          end do
-          if (locneu == 4) then
-            do i=1, limits
-              if (bc(i+iproc*limits) == 2) then
-                surface(i+iproc*limits) = triarea(nodes%data(elements%data(el_id,neumann(1)),:), &
-                                                  nodes%data(elements%data(el_id,neumann(2)),:),  &
-                                                  nodes%data(elements%data(el_id,neumann(3)),:))/drutes_config%dimen
-                                              
-                select case(neumann(1) + neumann(2) + neumann(3))
-                  ! 1 + 2 + 3
-                  case(6)
-                  	extpt = 4
-                  ! 1 + 3 + 4	
-                  case(8)
-                    extpt = 2
-                  ! 1 + 2 + 4
-                  case(7)
-                    extpt = 3
-                  !2 + 3 + 4
-                  case(9)
-                  	extpt = 1
-                end select     
-              end if
-            end do
-          end if
-        end do
-      
-
     end select
 
+      bcpts%border = neumann
+      bcpts%extpt = extpt
 
-   bcpts%border = neumann
-   bcpts%extpt = extpt
+    end if
   
 
 
@@ -198,7 +212,10 @@ module fem_tools
             call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), element=el_id,node=i,value=bcval(i+iproc*limits,1))
           case(2)
           	m = nodes%edge(elements%data(el_id, i))
-            if (abs(surface(i + iproc*limits)) > 10*epsilon(1.0_rkind)) then
+            if (allocated(elements%bfaceid)) then
+              ! already integrated per facet above (bcval holds value*|F|/D, surface = 1, or 0 without a flux facet)
+              CONTINUE
+            else if (abs(surface(i + iproc*limits)) > 10*epsilon(1.0_rkind)) then
               call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), element=el_id,node=i,value=bcval(i+iproc*limits,1), &
                                                 bcpts=bcpts)
             else
@@ -247,7 +264,8 @@ module fem_tools
       do m=1, ubound(stiff_mat,1)
         select case(bc(m))
           case(1)
-            if (m_col(i) > 0) then
+            ! a seepage row (bc 4) is the equation H = elevation, Dirichlet columns must not enter it
+            if (m_col(i) > 0 .and. bc(i) /= 4) then
               bvect(m_col(i)) = bvect(m_col(i)) - stiff_mat(i,m)*bcval(m,1)
             end if
                     
@@ -257,7 +275,8 @@ module fem_tools
               if (drutes_config%it_method == 2 .or. drutes_config%it_method == 1) then
                 call locmatrix%rowsfilled%nrfill(n_row(i))
               end if
-            else
+            else if (bc(i) /= 4) then
+              ! a seepage row is the equation H = elevation: neighbouring seepage nodes must not enter it
               call locmatrix%add(stiff_mat(i,m), n_row(i), m_col(m))
             end if
           case(5)

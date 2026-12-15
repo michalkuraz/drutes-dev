@@ -777,6 +777,7 @@ module read_inputs
       character(len=11) :: msh
       real(kind=rkind) :: mshfmt
       integer(kind=ikind) :: i, itmp, jtmp, itmp2, edge, nd1, nd2, i_err, k, l, j, n, id, el
+      integer(kind=ikind) :: nlin, ilin, nskipped
       integer(kind=ikind), dimension(:), allocatable :: tmp_array
       logical :: use_filemat=.false., update
       integer :: file_mat
@@ -824,13 +825,22 @@ module read_inputs
       read(unit=file_mesh, fmt=*) itmp
       
       elements%kolik = 0
+      nlin = 0
       
       do i=1, itmp
         read(unit=file_mesh, fmt=*) ch, itmp2
         if (itmp2 == 2) then
           elements%kolik = elements%kolik + 1
+        else if (itmp2 == 1) then
+          nlin = nlin + 1
         end if
       end do
+
+      ! tagged boundary lines are kept as boundary facets (see feminittools::init_bfaces)
+      if (allocated(bfaces)) deallocate(bfaces)
+      allocate(bfaces(nlin, 3))
+      ilin = 0
+      nskipped = 0
       
       call mesh_allocater()
 
@@ -889,14 +899,22 @@ module read_inputs
               allocate(tmp_array(i-1))
               backspace(file_mesh)
               read(unit=file_mesh, fmt=*) k, l, i, edge,  tmp_array,  nd1, nd2
-              edge = tmp_array(1)
+              ! edge already holds the first (physical) tag, tmp_array holds the remaining ones
               call write_log(text="tags with positions greater than 1 were ignored")
               deallocate(tmp_array)
             end if
 
             nodes%edge(nd1) = edge 
             nodes%edge(nd2) = edge 
+
+            ilin = ilin + 1
+            bfaces(ilin, :) = [nd1, nd2, edge]
             
+          case(15)
+            ! points (physical points, "save all" meshes) carry no information for a 2D mesh
+            read(unit=file_mesh, fmt=*)
+            nskipped = nskipped + 1
+
           case(2)
             jtmp = jtmp + 1
             read(unit=file_mesh, fmt=*) k, l, i,   elements%material(jtmp), j, elements%data(jtmp,:)
@@ -924,11 +942,16 @@ module read_inputs
               end if
                   
             case default
-              print *, "your GMSH input file contains unsupported element type"
+              print *, "your GMSH input file contains unsupported element type:", itmp
+              print *, "a 2D mesh may contain only triangles (2), lines (1) and points (15), use linear elements"
               print *, "called from read_inputs::read_2dmesh_gmsh"
-              STOP
+              ERROR STOP
          end select
       end do
+
+      if (nskipped > 0) then
+        call write_log("gmsh point elements ignored in the 2D mesh:", int1=nskipped)
+      end if
 
  
     end subroutine read_2dmesh_gmsh
@@ -955,6 +978,7 @@ module read_inputs
       real(kind=rkind), dimension(:,:), allocatable :: domain, smalldom
       real(kind=rkind), dimension(2) :: point
       integer(kind=ikind), dimension(:), allocatable :: excl_ids
+      integer(kind=ikind) :: ntri, itri, nskipped
 
       
       read(unit=file_mesh, fmt=*, iostat=i_err) msh
@@ -996,13 +1020,20 @@ module read_inputs
       read(unit=file_mesh, fmt=*) itmp
       
       elements%kolik = 0
+      ntri = 0
       
       do i=1, itmp
         read(unit=file_mesh, fmt=*) ch, itmp2
         if (itmp2 == 4) then
           elements%kolik = elements%kolik + 1
+        else if (itmp2 == 2) then
+          ntri = ntri + 1
         end if
       end do
+
+      if (allocated(bfaces)) deallocate(bfaces)
+      allocate(bfaces(ntri, 4))
+      itri = 0
       
       call mesh_allocater()
 
@@ -1036,6 +1067,7 @@ module read_inputs
       end do
       
       jtmp = 0
+      nskipped = 0
       
       nodes%edge = 0
       
@@ -1061,7 +1093,7 @@ module read_inputs
               allocate(tmp_array(i-1))
               backspace(file_mesh)
               read(unit=file_mesh, fmt=*) k, l, i, edge,  tmp_array,  nd1, nd2, nd3
-              edge = tmp_array(1)
+              ! edge already holds the first (physical) tag, tmp_array holds the remaining ones
               call write_log(text="tags with positions greater than 1 were ignored")
               deallocate(tmp_array)
             end if
@@ -1069,6 +1101,9 @@ module read_inputs
             nodes%edge(nd1) = edge 
             nodes%edge(nd2) = edge 
             nodes%edge(nd3) = edge
+
+            itri = itri + 1
+            bfaces(itri, :) = [nd1, nd2, nd3, edge]
             
           case(4)
             jtmp = jtmp + 1
@@ -1096,12 +1131,24 @@ module read_inputs
               end if
               end if
                   
+          case(1, 15)
+            ! 2-node lines and 1-node points (physical lines/points, or "save all" meshes) carry no
+            ! information for a 3D tetrahedral mesh: skip them
+            read(unit=file_mesh, fmt=*)
+            nskipped = nskipped + 1
+
             case default
-              print *, "your GMSH input file contains unsupported element type"
-              print *, "called from read_inputs::read_2dmesh_gmsh"
-              STOP
+              print *, "your GMSH input file contains unsupported element type:", itmp
+              print *, "a 3D mesh may contain only tetrahedra (4), triangles (2), lines (1) and points (15),"
+              print *, "use linear elements (no second order) and no hexahedra, prisms or pyramids"
+              print *, "called from read_inputs::read_3dmesh_gmsh"
+              ERROR STOP
          end select
       end do
+
+      if (nskipped > 0) then
+        call write_log("gmsh line and point elements ignored in the 3D mesh:", int1=nskipped)
+      end if
 
  
     end subroutine read_3dmesh_gmsh

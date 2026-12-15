@@ -158,6 +158,9 @@ module feminittools
         end do
       end do
 
+      ! boundary facets for flux conditions and boundary fluxes; ADEnc manages its node boundary IDs itself
+      if (trim(drutes_config%name) /= "ADEnc") call init_bfaces()
+
       call reorder()
 
       i = ubound(pde,1)
@@ -523,7 +526,7 @@ module feminittools
 
           	select case(no_points)
             	case(1)
-              		gauss_points%point(1,:) = [0.25_rkind, 0.25_rkind]
+              		gauss_points%point(1,:) = [0.25_rkind, 0.25_rkind, 0.25_rkind]
 
               		gauss_points%weight(1) = 1.0_rkind/6.0_rkind
               case(4)
@@ -620,6 +623,189 @@ module feminittools
 
 
     end subroutine init_integ
+
+
+    !> Boundary facets for any dimension (1D: end points, 2D: edges, 3D: triangles).
+    !! elements%bfaceid(el, k) is the boundary ID of the facet of element el opposite its local vertex k.
+    !!
+    !! Facets come from the mesh file when it provides them (gmsh lines in 2D, triangles in 3D, stored in
+    !! globals::bfaces); a facet shared by two elements (tagged surface inside the domain) is used once.
+    !! Otherwise (1D meshes, 2D meshes without boundary lines) a facet is a boundary facet if no other element
+    !! shares it and all its nodes carry a boundary ID; if those IDs differ, the facet is "mixed" (bfaceid = -1)
+    !! and every node keeps its own ID, as in the former node-based assembly.
+    !!
+    !! A node can carry only one ID (nodes%edge). Where facets with different IDs meet, the node gets the ID
+    !! with the strongest condition: Dirichlet (code 1) > seepage (code 4) > flux (code 2) > boundary type 0,
+    !! evaluated over all PDEs; ties keep the ID assigned by the mesh reader, otherwise the lower ID.
+    !! Flux conditions are integrated per facet in fem_tools::in2global, so each facet keeps its own ID.
+    subroutine init_bfaces()
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use core_tools
+      use geom_tools
+
+      integer(kind=ikind) :: t, e, ie, k, j, nd, el, id, rank, proc, code, nmatched, nunmatched, nchanged, saved
+      integer(kind=ikind) :: ninterior, nhits, D, nderived, nmixed, n, i
+      integer(kind=ikind), dimension(3) :: tri, fl
+      integer(kind=ikind), dimension(:), allocatable :: orig, best_id, best_rank
+      logical :: hasall, shared
+
+      D = drutes_config%dimen
+
+      if (allocated(elements%bfaceid)) deallocate(elements%bfaceid)
+      if (allocated(elements%bfacedup)) deallocate(elements%bfacedup)
+      allocate(elements%bfaceid(elements%kolik, D+1))
+      allocate(elements%bfacedup(elements%kolik, D+1))
+      elements%bfaceid = 0
+      elements%bfacedup = .false.
+      ninterior = 0
+
+      if (allocated(bfaces)) then
+        if (ubound(bfaces,1) == 0 .or. ubound(bfaces,2) /= D+1) deallocate(bfaces)
+      end if
+
+      if (allocated(bfaces)) then
+        ! ---- facets supplied by the mesh file
+        nmatched = 0
+        nunmatched = 0
+
+        do t=1, ubound(bfaces,1)
+          tri = 0
+          tri(1:D) = bfaces(t,1:D)
+          hasall = .false.
+          nhits = 0
+          do ie=1, nodes%element(tri(1))%pos
+            e = nodes%element(tri(1))%data(ie)
+            if (all([(any(elements%data(e,:) == tri(j)), j=1,D)])) then
+              do k=1, D+1
+                if (all(elements%data(e,k) /= tri(1:D))) then
+                  if (elements%bfaceid(e,k) /= 0 .and. elements%bfaceid(e,k) /= bfaces(t,D+1)) then
+                    call write_log("WARNING: a boundary facet is tagged twice with different boundary IDs, keeping", &
+                                   int1=elements%bfaceid(e,k))
+                  else
+                    elements%bfaceid(e,k) = bfaces(t,D+1)
+                    nhits = nhits + 1
+                    ! a facet shared by two elements lies inside the domain: use it once only
+                    if (nhits > 1) elements%bfacedup(e,k) = .true.
+                  end if
+                  hasall = .true.
+                end if
+              end do
+            end if
+          end do
+          if (nhits > 1) ninterior = ninterior + 1
+          if (hasall) then
+            nmatched = nmatched + 1
+          else
+            nunmatched = nunmatched + 1
+          end if
+        end do
+
+        call write_log("boundary facets from the mesh file matched to elements:", int1=nmatched)
+        if (nunmatched > 0) then
+          call write_log("WARNING: boundary facets that are not a facet of any element (ignored):", int1=nunmatched)
+        end if
+        if (ninterior > 0) then
+          call write_log("tagged facets inside the domain (flux applied once, on one side):", int1=ninterior)
+        end if
+
+      else
+        ! ---- facets derived from the node boundary IDs
+        nderived = 0
+        nmixed = 0
+        do el=1, elements%kolik
+          do k=1, D+1
+            fl = facet_local(k, D)
+            if (any(nodes%edge(elements%data(el,fl(1:D))) <= 100)) cycle
+            ! boundary facet = no other element contains all its nodes
+            shared = .false.
+            nd = elements%data(el,fl(1))
+            do ie=1, nodes%element(nd)%pos
+              e = nodes%element(nd)%data(ie)
+              if (e == el) cycle
+              n = 0
+              do j=1, D
+                if (any(elements%data(e,:) == elements%data(el,fl(j)))) n = n + 1
+              end do
+              if (n == D) then
+                shared = .true.
+                EXIT
+              end if
+            end do
+            if (shared) cycle
+            id = nodes%edge(elements%data(el,fl(1)))
+            if (all(nodes%edge(elements%data(el,fl(1:D))) == id)) then
+              elements%bfaceid(el,k) = id
+            else
+              elements%bfaceid(el,k) = -1
+              nmixed = nmixed + 1
+            end if
+            nderived = nderived + 1
+          end do
+        end do
+        call write_log("boundary facets derived from node boundary IDs:", int1=nderived)
+        if (nmixed > 0) then
+          call write_log("of them with nodes of different IDs (each node uses its own ID):", int1=nmixed)
+        end if
+      end if
+
+      ! ---- resolve the node boundary IDs where facets with different IDs meet
+      allocate(orig(nodes%kolik), best_id(nodes%kolik), best_rank(nodes%kolik))
+      orig = nodes%edge
+      best_id = 0
+      best_rank = -1
+
+      do el=1, elements%kolik
+        do k=1, D+1
+          id = elements%bfaceid(el,k)
+          if (id <= 0) cycle
+          fl = facet_local(k, D)
+          do i=1, D
+            j = fl(i)
+            nd = elements%data(el,j)
+            rank = 0
+            do proc=1, ubound(pde,1)
+              if (id < lbound(pde(proc)%bc,1) .or. id > ubound(pde(proc)%bc,1)) cycle
+              ! boundary type 0 (no condition) is implemented as a zero flux, it ranks below any real condition
+              if (pde(proc)%bc(id)%code == 0) cycle
+              saved = nodes%edge(nd)
+              nodes%edge(nd) = id
+              call pde(proc)%bc(id)%value_fnc(pde(proc), el, j, code=code)
+              nodes%edge(nd) = saved
+              select case(code)
+                case(1)
+                  rank = max(rank, 3_ikind)
+                case(4)
+                  rank = max(rank, 2_ikind)
+                case(2)
+                  rank = max(rank, 1_ikind)
+              end select
+            end do
+            if (rank > best_rank(nd)) then
+              best_rank(nd) = rank
+              best_id(nd) = id
+            else if (rank == best_rank(nd) .and. id /= best_id(nd)) then
+              if (id == orig(nd) .or. (best_id(nd) /= orig(nd) .and. id < best_id(nd))) best_id(nd) = id
+            end if
+          end do
+        end do
+      end do
+
+      nchanged = 0
+      do nd=1, nodes%kolik
+        if (best_id(nd) > 0 .and. best_id(nd) /= orig(nd)) then
+          nodes%edge(nd) = best_id(nd)
+          nchanged = nchanged + 1
+        end if
+      end do
+
+      if (nchanged > 0) then
+        call write_log("nodes shared by facets with different boundary IDs, ID resolved by boundary type:", int1=nchanged)
+      end if
+
+    end subroutine init_bfaces
 
 
     subroutine reorder()
