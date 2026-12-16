@@ -60,6 +60,7 @@ module fem_tools
     real(kind=rkind) :: facearea, faceval
     real(kind=rkind) :: tmp   
     real(kind=rkind), dimension(3) :: tmpdata
+    real(kind=rkind), dimension(3) :: robin
     integer(kind=ikind), dimension(:), allocatable, save :: neumann
     type(bcpts_str), save :: bcpts
    
@@ -91,6 +92,11 @@ module fem_tools
         if (nodes%edge(j) > 100) then
           m = nodes%edge(j)
           call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id,i,code=bc(i+iproc*limits))
+          ! Robin conditions are integrated per boundary facet below, the node itself stays a regular DOF
+          if (bc(i+iproc*limits) == 5) then
+            if (.not. allocated(elements%bfaceid)) error stop "Robin boundary conditions require boundary facets"
+            bc(i+iproc*limits) = 0
+          end if
         else
           bc(i+iproc*limits) = 0
         end if
@@ -118,6 +124,18 @@ module fem_tools
           facearea = facet_measure(el_id, kk)
           bcpts%border(1:drutes_config%dimen) = facend(1:drutes_config%dimen)
           bcpts%extpt = kk
+          ! Robin facet: inflow alpha*(u_ext - u) + q_0, consistent facet mass matrix
+          if (m > 0) then
+            if (pde(iproc+1)%bc(m)%robin) then
+              j = elements%data(el_id, facend(1))
+              savededge = nodes%edge(j)
+              nodes%edge(j) = m
+              call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id, facend(1), valarray=robin)
+              nodes%edge(j) = savededge
+              call add_robin_facet(el_id, kk, iproc*limits, robin)
+              cycle
+            end if
+          end if
           do kkk=1, drutes_config%dimen
             i = facend(kkk)
             if (bc(i+iproc*limits) == 1 .or. bc(i+iproc*limits) == 4) cycle
@@ -135,6 +153,13 @@ module fem_tools
               bcval(i+iproc*limits,1) = bcval(i+iproc*limits,1) + faceval*facearea/drutes_config%dimen
               surface(i+iproc*limits) = 1.0_rkind
               bc(i+iproc*limits) = 2
+            else if (facecode == 5) then
+              ! Robin node on a facet with mixed node IDs: lumped facet mass
+              call pde(iproc+1)%bc(nodes%edge(j))%value_fnc(pde(iproc+1), el_id, i, valarray=robin)
+              stiff_mat(i+iproc*limits, i+iproc*limits) = stiff_mat(i+iproc*limits, i+iproc*limits) - &
+                                                          time_step*robin(1)*facearea/drutes_config%dimen
+              bside(i+iproc*limits) = bside(i+iproc*limits) - &
+                                      time_step*(robin(1)*robin(2) + robin(3))*facearea/drutes_config%dimen
             end if
             nodes%edge(j) = savededge
           end do
@@ -221,8 +246,6 @@ module fem_tools
             else
               bcval(i+iproc*limits,1) = 0
             end if
-          case(5)
-            call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id,i,valarray=bcval(i+iproc*limits,:))
         end select
       end do
     end do
@@ -255,9 +278,6 @@ module fem_tools
           end if
         case(4)
           bvect(m_col(i)) = bcval(i,1)
-        case(5)
-          bvect(m_col(i)) = bcval(i,3)*surface(i)
-          print *, bcval(i,3)
       end select
       
       ! fill stiffness matrix
@@ -279,28 +299,6 @@ module fem_tools
               ! a seepage row is the equation H = elevation: neighbouring seepage nodes must not enter it
               call locmatrix%add(stiff_mat(i,m), n_row(i), m_col(m))
             end if
-          case(5)
-            tmp = 0
-            space_dim = ubound(stiff_mat,1)/ubound(pde,1)
-            if (m > space_dim) then
-              space_i = m - space_dim
-            else
-              space_i = m
-            end if
-            
-            do fnc=1, drutes_config%dimen
-              tmp = tmp + elements%ders(el_id, space_i, fnc) 
-            end do
-            
-            if (m /= i) then
-              tmp = tmp*bcval(m,1)*surface(i)
-              tmp = 0
-            else
-              tmp = tmp*bcval(m,1)*surface(i) + bcval(m,2)*surface(i)
-              tmp = 1
-            end if
-            
-            call locmatrix%add(tmp, n_row(i), m_col(m))
             
         case default
                     
@@ -323,6 +321,35 @@ module fem_tools
 
   
   end subroutine in2global
+
+
+  !> adds the Robin terms of the facet opposite local vertex kk of element el_id to the local system
+  !! (block offset off): -dt*int_F alpha phi_i phi_j to stiff_mat, -dt*int_F (alpha*u_ext + q_0) phi_i to bside
+  !! (negative sign convention of the DRUtES element matrices)
+  subroutine add_robin_facet(el_id, kk, off, robin)
+    use typy
+    use globals
+    use global_objs
+    use facet_integrals, only: facet_mass_matrix, facet_load_vector
+
+    integer(kind=ikind), intent(in) :: el_id, kk, off
+    real(kind=rkind), dimension(:), intent(in) :: robin
+    real(kind=rkind), dimension(4,4) :: mloc
+    real(kind=rkind), dimension(4) :: bloc
+    real(kind=rkind), dimension(3) :: coef
+    integer(kind=ikind) :: n, npt
+
+    n = drutes_config%dimen + 1
+    ! exact for a constant alpha: degree 2 on the facet
+    npt = drutes_config%dimen
+    coef(1:npt) = robin(1)
+    call facet_mass_matrix(el_id, kk, coef(1:npt), mloc(1:n, 1:n))
+    coef(1:npt) = robin(1)*robin(2) + robin(3)
+    call facet_load_vector(el_id, kk, coef(1:npt), bloc(1:n))
+    stiff_mat(off+1:off+n, off+1:off+n) = stiff_mat(off+1:off+n, off+1:off+n) - time_step*mloc(1:n, 1:n)
+    bside(off+1:off+n) = bside(off+1:off+n) - time_step*bloc(1:n)
+
+  end subroutine add_robin_facet
   
   
   !> Get difference between the volume change and boundary fluxes.

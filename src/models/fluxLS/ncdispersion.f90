@@ -6,7 +6,7 @@ module ncdispersion
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private
-  public :: parse_ls_dispersivity, ls_dispersion_tensor
+  public :: parse_ls_dispersivity, ls_dispersion_tensor, rt0_dispersion_divergence
 
 contains
 
@@ -171,5 +171,29 @@ contains
     end do
 
   end subroutine ls_dispersion_tensor
+
+  ! RT0 has grad(q)=b*I, div(q)=2*b. For the physical ADEnc tensor
+  ! K=alpha_T*|q|*I+(alpha_L-alpha_T)*q*q^T/|q| this is exact away from q=0.
+
+  pure function rt0_dispersion_divergence(q, divq, alpha_l, alpha_t) result(value)
+
+    real(kind=rkind), dimension(2), intent(in) :: q
+    real(kind=rkind), intent(in) :: divq
+    real(kind=rkind), intent(in) :: alpha_l
+    real(kind=rkind), intent(in) :: alpha_t
+    real(kind=rkind), dimension(2) :: value
+    real(kind=rkind) :: speed
+
+    value = 0
+    speed = norm2(q)
+
+    if (speed > tiny(1.0_rkind)) then
+
+      value = .5_rkind*divq*(2*alpha_l - alpha_t)*q/speed
+
+    end if
+
+
+  end function
 
 end module ncdispersion

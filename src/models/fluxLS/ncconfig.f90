@@ -6,7 +6,7 @@ module ncconfig
   implicit none
   private
   public :: open_transport_config, config_flag, config_end, reject_old_config
-  public :: config_record
+  public :: config_record, read_adenc_stabilization
 
 contains
 
@@ -173,5 +173,86 @@ contains
 
 
   end subroutine
+
+
+  ! ADEnc stabilization settings (drutes.conf/netcdf/stabilization.conf) -> pde(1)%stab
+  subroutine read_adenc_stabilization()
+
+    use typy
+    use pde_objs, only: pde
+    use readtools, only: fileread
+    use core_tools, only: write_log
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    integer(kind=ikind) :: unit
+    logical :: LSsupg, LSshock
+    real(kind=rkind) :: LSsupg_factor, LSshock_factor
+    integer :: ierr
+    logical :: exists
+    character(len=256) :: message
+
+    LSsupg = .false.
+    LSsupg_factor = 1.0_rkind
+    LSshock = .false.
+    LSshock_factor = 1.0_rkind
+    call reject_old_config('drutes.conf/netcdf/supg.conf')
+    call reject_old_config('drutes.conf/netcdf/shock.conf')
+    inquire (file='drutes.conf/netcdf/stabilization.conf', exist=exists)
+
+    if (exists) then
+
+      open (newunit=unit, file='drutes.conf/netcdf/stabilization.conf', status='old', action='read', iostat=ierr)
+
+      if (ierr /= 0) then
+
+        error stop 'Unable to open ADEnc stabilization.conf'
+
+      end if
+
+      call config_flag(unit, LSsupg)
+      call fileread(LSsupg_factor, int(unit))
+      call config_flag(unit, LSshock)
+      call fileread(LSshock_factor, int(unit))
+
+      if (.not. ieee_is_finite(LSsupg_factor)) then
+
+        error stop 'SUPG factor must be finite'
+
+      end if
+
+      if (LSsupg_factor < 0) then
+
+        error stop 'SUPG factor must be nonnegative'
+
+      end if
+
+      if (.not. ieee_is_finite(LSshock_factor)) then
+
+        error stop 'Shock factor must be finite'
+
+      end if
+
+      if (LSshock_factor < 0) then
+
+        error stop 'Shock factor must be nonnegative'
+
+      end if
+
+      call config_end(unit)
+      close (unit)
+
+    end if
+
+    ! the stabilizations themselves are in femtools/stabilization.f90
+    pde(1)%stab%supg = LSsupg
+    pde(1)%stab%supg_factor = LSsupg_factor
+    pde(1)%stab%shock = LSshock
+    pde(1)%stab%shock_factor = LSshock_factor
+
+    write (message, *) 'ADEnc SUPG enabled=', LSsupg, ' factor=', LSsupg_factor
+    call write_log(trim(message))
+    write (message, *) 'ADEnc shock capturing enabled=', LSshock, ' factor=', LSshock_factor
+    call write_log(trim(message))
+
+  end subroutine read_adenc_stabilization
 
 end module ncconfig

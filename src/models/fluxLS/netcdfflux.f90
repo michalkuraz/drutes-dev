@@ -683,97 +683,12 @@ module netcdfflux
 	  end subroutine find_time_index
 
 
-	  subroutine binary_search_bracket(arr, x, i1, i2, ok)
-      real(kind=rkind), dimension(:), intent(in) :: arr
-      real(kind=rkind), intent(in) :: x
-      integer(kind=ikind), intent(out) :: i1, i2
-      logical, intent(out) :: ok
-
-      integer(kind=ikind) :: lo, hi, mid, n
-      logical :: ascending
-
-      ok = .false.
-      i1 = -1_ikind
-      i2 = -1_ikind
-
-      n = size(arr, kind=ikind)
-      if (n < 2_ikind) return
-
-      ascending = arr(n) > arr(1)
-
-      if (ascending) then
-        if (x < arr(1) .or. x > arr(n)) return
-      else
-        if (x > arr(1) .or. x < arr(n)) return
-      end if
-
-      if (abs(x - arr(n)) < 100.0_rkind*epsilon(1.0_rkind)) then
-        i1 = n - 1_ikind
-        i2 = n
-        ok = .true.
-        return
-      end if
-
-      lo = 1_ikind
-      hi = n
-
-      do while (hi - lo > 1_ikind)
-        mid = (lo + hi)/2_ikind
-
-        if (ascending) then
-          if (x >= arr(mid)) then
-            lo = mid
-          else
-            hi = mid
-          end if
-        else
-          if (x <= arr(mid)) then
-            lo = mid
-          else
-            hi = mid
-          end if
-        end if
-      end do
-
-      i1 = lo
-      i2 = hi
-      ok = .true.
-	  end subroutine binary_search_bracket
 
 
-	  pure function adjust_longitude_to_grid(lon_arr, lon0) result(x)
-      real(kind=rkind), dimension(:), intent(in) :: lon_arr
-      real(kind=rkind), intent(in) :: lon0
-      real(kind=rkind) :: x
-      real(kind=rkind) :: lonmin, lonmax
-
-      lonmin = minval(lon_arr)
-      lonmax = maxval(lon_arr)
-      x = lon0
-
-      if (lonmin >= 0.0_rkind .and. x < 0.0_rkind) x = x + 360.0_rkind
-      if (lonmax <= 180.0_rkind .and. x > 180.0_rkind) x = x - 360.0_rkind
-      end function adjust_longitude_to_grid
 
 
-      pure function bilinear(q11, q12, q21, q22, wx, wy) result(q)
-      real(kind=rkind), intent(in) :: q11, q12, q21, q22
-      real(kind=rkind), intent(in) :: wx, wy
-      real(kind=rkind) :: q
-
-      q = (1.0_rkind - wx)*(1.0_rkind - wy)*q11 + &
-         wx            *(1.0_rkind - wy)*q12 + &
-        (1.0_rkind - wx)*wy            *q21 + &
-         wx            *wy            *q22
-	  end function bilinear
 
 
-	  pure logical function is_fill(x, fill_value)
-      real(kind=rkind), intent(in) :: x, fill_value
-
-      is_fill = abs(x - fill_value) < &
-            100.0_rkind*epsilon(1.0_rkind)*max(1.0_rkind, abs(fill_value))
-	  end function is_fill
 
 
       logical function is_missing_flux(x)

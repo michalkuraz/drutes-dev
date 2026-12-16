@@ -18,6 +18,8 @@
 
 
 module ADE_pointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   use typy
   public :: ADE
   public :: ADEkinsorb
@@ -127,6 +129,8 @@ module ADE_pointers
 	  
       do i=lbound(pde(adepos)%bc,1), ubound(pde(adepos)%bc,1)
         select case(pde(adepos)%bc(i)%code)
+          case(robin_bc_code)
+            pde(adepos)%bc(i)%value_fnc => robin_bc
           case(0)
             pde(adepos)%bc(i)%value_fnc => re_null_bc
           case(1)

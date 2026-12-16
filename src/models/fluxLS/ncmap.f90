@@ -4,6 +4,7 @@ module ncmap
   use globals
   use ncglobvars
   use ncmesh
+  use geom_tools, only: inside_quad
 
   implicit none
 
@@ -59,13 +60,11 @@ module ncmap
     integer(kind=ikind) :: i
     integer(kind=ikind) :: inode
 
-    real(kind=rkind), dimension(4) :: xq
-    real(kind=rkind), dimension(4) :: yq
+    real(kind=rkind), dimension(4, 2) :: quad
 
     real(kind=rkind) :: xmin, xmax
     real(kind=rkind) :: ymin, ymax
 
-    logical :: inside
     logical :: valid_nc_element
 
     ncel_found = -1_ikind
@@ -83,8 +82,8 @@ module ncmap
           exit
         end if
 
-        xq(i) = ncnodes%data(inode, 1)
-        yq(i) = ncnodes%data(inode, 2)
+        quad(i, 1) = ncnodes%data(inode, 1)
+        quad(i, 2) = ncnodes%data(inode, 2)
 
       end do
 
@@ -92,10 +91,10 @@ module ncmap
         cycle
       end if
 
-      xmin = minval(xq)
-      xmax = maxval(xq)
-      ymin = minval(yq)
-      ymax = maxval(yq)
+      xmin = minval(quad(:, 1))
+      xmax = maxval(quad(:, 1))
+      ymin = minval(quad(:, 2))
+      ymax = maxval(quad(:, 2))
 
       if (xp < xmin .or. xp > xmax) then
         cycle
@@ -105,9 +104,8 @@ module ncmap
         cycle
       end if
 
-      call point_in_quad(xp, yp, xq, yq, inside)
-
-      if (inside) then
+      ! point location by geom_tools (cell = the two triangles (1,2,3), (1,3,4))
+      if (inside_quad(quad, [xp, yp])) then
         ncel_found = ncel
         return
       end if

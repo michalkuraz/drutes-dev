@@ -18,6 +18,8 @@
 !<
 
 module RE_pointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   public :: RE_std, REstdH
   public :: RE_pressheadbc,  RE_totheadbc, allREpointers
   public :: RE_processes
@@ -118,6 +120,8 @@ module RE_pointers
       
       do i=lbound(pde_loc%bc,1), ubound(pde_loc%bc,1)
         select case(pde_loc%bc(i)%code)
+          case(robin_bc_code)
+            pde_loc%bc(i)%value_fnc => robin_bc
           case(-1)
             pde_loc%bc(i)%value_fnc => re_dirichlet_height_bc
           case(0)
@@ -165,6 +169,8 @@ module RE_pointers
 
       do i=lbound(pde_loc%bc,1), ubound(pde_loc%bc,1)
         select case(pde_loc%bc(i)%code)
+          case(robin_bc_code)
+            pde_loc%bc(i)%value_fnc => robin_bc
           case(-1)
             pde_loc%bc(i)%value_fnc => retot_dirichlet_height_bc
           case(0)

@@ -22,10 +22,6 @@ module ncglobvars
   end type adenc_material
 
   type(adenc_material), dimension(:), allocatable :: adencpar ! indexed by elements%material
-  logical :: LSsupg = .false.
-  real(kind=rkind) :: LSsupg_factor = 1.0_rkind
-  logical :: LSshock = .false.
-  real(kind=rkind) :: LSshock_factor = 1.0_rkind
   logical :: LSbank_noflow = .false.
   logical :: LSconservative = .false., LSbalance = .false., LSstep_active = .false.
   logical :: LSclock_override = .false.

@@ -6,7 +6,7 @@ module ncrouting
   use typy
   use netcdf
   use ncglobvars, only: ncfluxdata, el2ncgrid
-  use ncmesh, only: latlong2utm
+  use nctools, only: latlong2utm
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private

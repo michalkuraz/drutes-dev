@@ -18,6 +18,8 @@
 !<
 
 module Re_dual_pointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   public :: RE_fracture
   public :: RE_matrix
   contains
@@ -73,6 +75,8 @@ module Re_dual_pointers
       ! boundary condition defined as different type boundary_vals
       do i=lbound(pde(1)%bc,1), ubound(pde(1)%bc,1)
 	select case(pde(1)%bc(i)%code)
+	  case(robin_bc_code)
+	    pde(1)%bc(i)%value_fnc => robin_bc
 	  case(-1)
 	      pde(1)%bc(i)%value_fnc => retot_dirichlet_height_bc
 	  case(0)
@@ -147,6 +151,8 @@ module Re_dual_pointers
       
       do i=lbound(pde(2)%bc,1), ubound(pde(2)%bc,1)
 	select case(pde(2)%bc(i)%code)
+	  case(robin_bc_code)
+	    pde(2)%bc(i)%value_fnc => robin_bc
 	  case(-1)
             pde(2)%bc(i)%value_fnc => retot_dirichlet_height_bc
 	  case(0)

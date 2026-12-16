@@ -21,6 +21,8 @@
 
 
 module bousspointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   public :: boussi, bouss_processes
   
   contains
@@ -56,6 +58,8 @@ module bousspointers
 	  
       do i=lbound(pde(1)%bc,1), ubound(pde(1)%bc,1)
         select case(pde_loc%bc(i)%code)
+          case(robin_bc_code)
+            pde_loc%bc(i)%value_fnc => robin_bc
           case(1,2)
             pde_loc%bc(i)%value_fnc => bouss_bc
         end select

@@ -865,15 +865,15 @@ contains
 
   recursive subroutine hydro_initialize(original_edge)
 
-    use globals, only: elements, nodes
+    use globals, only: elements, nodes, facets
+    use geom_tools, only: init_facets
     use ncglobvars, only: ncfluxdata, bank_edges, open_edges, addedbc
     use pde_objs, only: pde
     use core_tools, only: write_log
     integer(kind=ikind), dimension(:), intent(in) :: original_edge
-    integer, dimension(:), allocatable :: head
-    integer, dimension(:), allocatable :: next
-    integer, dimension(:), allocatable :: lo
-    integer, dimension(:), allocatable :: hi
+    integer(kind=ikind), dimension(:), allocatable :: facet_edge
+    integer(kind=ikind), dimension(:), allocatable :: edge_facet
+    integer(kind=ikind) :: f
     integer, dimension(:), allocatable :: root
     logical, dimension(:), allocatable :: inlet_node
     logical, dimension(:), allocatable :: has_in
@@ -881,7 +881,7 @@ contains
     logical, dimension(:), allocatable :: remove
     logical, dimension(:), allocatable :: removed_root
     logical, dimension(:), allocatable :: mesh_exterior
-    integer :: e, k, a, b, bucket, item, nedge, buckets, p, n, r, e2, removed
+    integer :: e, k, a, b, item, nedge, p, n, r, e2, removed
     character(len=256) :: message
     real(kind=rkind), dimension(2) :: aa
     real(kind=rkind), dimension(2) :: bb
@@ -921,10 +921,12 @@ contains
     end if
 
     n = elements%kolik
-    buckets = 2*n + 1
-    allocate (head(buckets), next(3*n), lo(3*n), hi(3*n), owners(3*n, 2), edge_nodes(3*n, 2))
+    ! active-domain edges numbered in the order of first appearance; topology and geometry from the
+    ! global facet table (ADEnc edge k joins local nodes (k, k+1) = facet opposite local vertex opposite(k))
+    call init_facets()
+    allocate (facet_edge(facets%kolik), edge_facet(3*n), owners(3*n, 2), edge_nodes(3*n, 2))
     allocate (edge_of(3, n), orientation(3, n), area(n), center(n, 2), edge_length(3*n), normal(3*n, 2))
-    head = 0
+    facet_edge = 0
     owners = 0
     edge_of = 0
     orientation = 0
@@ -955,45 +957,28 @@ contains
 
       do k = 1, 3
 
-        a = minval(elements%data(e, ends(:, k)))
-        b = maxval(elements%data(e, ends(:, k)))
-        bucket = int(modulo(31_8*int(a, 8) + int(b, 8), int(buckets, 8))) + 1
-        item = head(bucket)
-
-        do while (item /= 0)
-
-          if (lo(item) == a .and. hi(item) == b) then
-
-            exit
-
-          end if
-
-          item = next(item)
-
-        end do
+        f = elements%facet(e, opposite(k))
+        item = facet_edge(f)
 
         if (item == 0) then
 
           nedge = nedge + 1
           item = nedge
-          lo(item) = a
-          hi(item) = b
-          next(item) = head(bucket)
-          head(bucket) = item
+          facet_edge(f) = item
+          edge_facet(item) = f
           owners(item, 1) = e
-          edge_nodes(item, :) = [a, b]
+          edge_nodes(item, :) = facets%data(f, 1:2)
           orientation(k, e) = 1
-          aa = nodes%data(a, 1:2)
-          bb = nodes%data(b, 1:2)
-          edge_length(item) = norm2(bb - aa)
-          normal(item, :) = [bb(2) - aa(2), aa(1) - bb(1)]/edge_length(item)
+          edge_length(item) = facets%measure(f)
 
-          if (dot_product(normal(item, :), center(e, :) - (aa + bb)/2) > 0) then
-
-            normal(item, :) = -normal(item, :)
-
+          ! unit normal pointing out of the first active owner
+          if (facets%el(f, 1) == e) then
+            normal(item, :) = facets%normal(f, 1:2)
+          else if (facets%el(f, 2) == e) then
+            normal(item, :) = -facets%normal(f, 1:2)
+          else
+            error stop 'Nonmanifold hydroflow edge'
           end if
-
 
         else
 
@@ -1027,38 +1012,10 @@ contains
 
     if (use_outlet_profile .and. .not. allocated(ports)) then
 
-      allocate (mesh_exterior(nedge))
-      mesh_exterior = owners(:, 2) == 0
-
       ! Inlets require a true mesh boundary. An inactive neighbour makes an
       ! edge an active-domain boundary, but not a full-mesh boundary.
-      do e = 1, n
-
-        if (ncfluxdata%activeel(e)) cycle
-
-        do k = 1, 3
-
-          a = minval(elements%data(e, ends(:, k)))
-          b = maxval(elements%data(e, ends(:, k)))
-          bucket = int(modulo(31_8*int(a, 8) + int(b, 8), int(buckets, 8))) + 1
-          item = head(bucket)
-
-          do while (item /= 0)
-
-            if (lo(item) == a .and. hi(item) == b) then
-
-              mesh_exterior(item) = .false.
-              exit
-
-            end if
-
-            item = next(item)
-
-          end do
-
-        end do
-
-      end do
+      allocate (mesh_exterior(nedge))
+      mesh_exterior = facets%el(edge_facet(1:nedge), 2) == 0
 
       call build_profile_ports(original_edge, mesh_exterior)
 

@@ -296,4 +296,49 @@ contains
 
   end subroutine ADElsdisp
 
+
+  !> pointwise coefficients for femtools/stabilization.f90: lateral load, optional RT0
+  !! reconstructed discharge with its divergence, and the old depth in the conservative form
+  subroutine adenc_stab_point(pde_loc, el_id, gpt, point, q, capacity, source, divq, divtensor, cap_old, has_old)
+
+    use typy
+    use global_objs
+    use globals, only: elements
+    use pde_objs
+    use geom_tools, only: getcoor
+    use ncglobvars, only: adencpar, LSconservative, LSdepth_old
+    use nchydroflow, only: LShydro, hydro_sources
+    use ncdispersion, only: rt0_dispersion_divergence
+
+    class(pde_str), intent(in) :: pde_loc
+    integer(kind=ikind), intent(in) :: el_id, gpt
+    type(integpnt_str), intent(in) :: point
+    real(kind=rkind), dimension(:), intent(in out) :: q
+    real(kind=rkind), intent(in out) :: capacity, source, divq
+    real(kind=rkind), dimension(:), intent(in out) :: divtensor
+    real(kind=rkind), intent(out) :: cap_old
+    logical, intent(out) :: has_old
+    real(kind=rkind) :: lateral_water, lateral_load
+    real(kind=rkind), dimension(2) :: xy
+    integer(kind=ikind) :: layer
+
+    call hydro_sources(int(el_id), lateral_water, lateral_load)
+    source = source + lateral_load
+
+    if (LShydro) then
+      layer = elements%material(el_id)
+      call getcoor(point, xy)
+      call hydro_value(int(el_id), xy, q, capacity, divq)
+      divtensor = rt0_dispersion_divergence(q, divq, adencpar(layer)%alpha_l, adencpar(layer)%alpha_t)
+    end if
+
+    has_old = LSconservative
+    if (has_old) then
+      cap_old = LSdepth_old(gpt, el_id)
+    else
+      cap_old = capacity
+    end if
+
+  end subroutine adenc_stab_point
+
 end module lsconstitutive

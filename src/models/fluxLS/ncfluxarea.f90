@@ -425,30 +425,5 @@ contains
 
   end subroutine find_cell_from_bounds
 
-  pure function adjust_longitude_to_grid(lon_arr, lon0) result(x)
-
-    real(kind=rkind), dimension(:), intent(in) :: lon_arr
-    real(kind=rkind), intent(in) :: lon0
-    real(kind=rkind) :: x
-    real(kind=rkind) :: lonmin, lonmax
-
-    lonmin = minval(lon_arr)
-    lonmax = maxval(lon_arr)
-    x = lon0
-
-    if (lonmin >= 0.0_rkind .and. x < 0.0_rkind) then
-
-      x = x + 360.0_rkind
-
-    end if
-
-    if (lonmax <= 180.0_rkind .and. x > 180.0_rkind) then
-
-      x = x - 360.0_rkind
-
-    end if
-
-
-  end function adjust_longitude_to_grid
 
 end module ncfluxarea

@@ -101,7 +101,7 @@ POINTERMAN_obj := $(OBJDIR)/manage_pointers.o
 RE_obj := $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_globals.o $(OBJDIR)/re_total.o $(OBJDIR)/re_pointers.o $(OBJDIR)/re_analytical.o $(OBJDIR)/re_evap_methods.o
 MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o
 TOOLS_obj := $(OBJDIR)/printtools.o $(OBJDIR)/simegen.o $(OBJDIR)/read_inputs.o $(OBJDIR)/drutes_init.o $(OBJDIR)/geom_tools.o $(OBJDIR)/postpro.o $(OBJDIR)/readtools.o $(OBJDIR)/objfnc.o $(OBJDIR)/datetime.o
-FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o
+FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
 PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
 BOUSSINESQ_obj := $(OBJDIR)/boussglob.o $(OBJDIR)/boussread.o $(OBJDIR)/boussfnc.o $(OBJDIR)/bousspointers.o
@@ -114,7 +114,7 @@ REevap_obj :=  $(OBJDIR)/evapglob.o $(OBJDIR)/evappointers.o $(OBJDIR)/evap_RE_c
 
 ifeq ($(HAVE_NETCDF),yes)
 
-	NETCDF_obj := $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncpointers.o $(OBJDIR)/nctools.o $(OBJDIR)/ncdem.o $(OBJDIR)/ncwidth_geometry.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/lsconstitutive.o $(OBJDIR)/ncmesh.o $(OBJDIR)/ncmap.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncsupg.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncconservative.o $(OBJDIR)/ncbalance.o $(OBJDIR)/nchydroflow.o $(OBJDIR)/ncrouting.o
+	NETCDF_obj := $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncpointers.o $(OBJDIR)/nctools.o $(OBJDIR)/ncdem.o $(OBJDIR)/ncwidth_geometry.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/lsconstitutive.o $(OBJDIR)/ncmesh.o $(OBJDIR)/ncmap.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncconservative.o $(OBJDIR)/ncbalance.o $(OBJDIR)/nchydroflow.o $(OBJDIR)/ncrouting.o
 
 else
 
@@ -362,11 +362,17 @@ $(OBJDIR)/bousspointers.o: $(CORE_obj) $(OBJDIR)/boussfnc.o $(OBJDIR)/boussglob.
 #-------end BOUSSINESQ-------------------------------
 
 #------begin FEMTOOLS_obj-----------------------------
-$(OBJDIR)/fem_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(PMAoo_obj) src/femtools/fem_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/fem_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o src/femtools/fem_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/fem_tools.f90 -o $@
 
 $(OBJDIR)/feminittools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(RE_obj) $(PMAoo_obj) src/femtools/feminittools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/feminittools.f90 -o $@
+
+$(OBJDIR)/stabilization.o: $(CORE_obj) src/femtools/stabilization.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/femtools/stabilization.f90 -o $@
+
+$(OBJDIR)/facet_integrals.o: $(CORE_obj) $(TOOLS_obj) src/femtools/facet_integrals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/femtools/facet_integrals.f90 -o $@
 
 $(OBJDIR)/capmat.o: $(CORE_obj) src/femtools/capmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/capmat.f90 -o $@
@@ -374,7 +380,7 @@ $(OBJDIR)/capmat.o: $(CORE_obj) src/femtools/capmat.f90 | $(BUILD) $(OBJDIR) $(M
 $(OBJDIR)/stiffmat.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/fem_tools.o src/femtools/stiffmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/stiffmat.f90 -o $@
 
-$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/femmat.f90 -o $@
 
 $(OBJDIR)/fem.o: $(CORE_obj) $(MATHTOOLS_obj) $(DECOMPO_obj) $(TOOLS_obj) $(OBJDIR)/femmat.o src/femtools/fem.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -439,7 +445,7 @@ $(OBJDIR)/ncmesh.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/nctools.o $(OBJDIR)/ncglo
 $(OBJDIR)/ncmap.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/nctools.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncmesh.o src/models/fluxLS/ncmap.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncmap.f90 -o $@
 
-$(OBJDIR)/ncrouting.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncmesh.o src/models/fluxLS/ncrouting.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ncrouting.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/nctools.o $(OBJDIR)/ncmesh.o src/models/fluxLS/ncrouting.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncrouting.f90 -o $@
 
 $(OBJDIR)/netcdfflux.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/nctools.o src/models/fluxLS/netcdfflux.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -456,16 +462,13 @@ $(OBJDIR)/ncfluxarea.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR
 $(OBJDIR)/ncdispersion.o: $(OBJDIR)/typy.o src/models/fluxLS/ncdispersion.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncdispersion.f90 -o $@
 
-$(OBJDIR)/ncconfig.o: $(OBJDIR)/readtools.o src/models/fluxLS/ncconfig.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ncconfig.o: $(CORE_obj) $(OBJDIR)/readtools.o src/models/fluxLS/ncconfig.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncconfig.f90 -o $@
 
 $(OBJDIR)/nchydroflow.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o src/models/fluxLS/nchydroflow.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/nchydroflow.f90 -o $@
 
-$(OBJDIR)/ncsupg.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/nchydroflow.o src/models/fluxLS/ncsupg.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
-	$(FC) $(FFLAGS) -c src/models/fluxLS/ncsupg.f90 -o $@
-
-$(OBJDIR)/ncboundary.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/nchydroflow.o src/models/fluxLS/ncboundary.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ncboundary.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/nchydroflow.o $(OBJDIR)/facet_integrals.o src/models/fluxLS/ncboundary.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncboundary.f90 -o $@
 
 $(OBJDIR)/ncbalance.o: $(CORE_obj) $(OBJDIR)/ncglobvars.o src/models/fluxLS/ncbalance.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -474,15 +477,15 @@ $(OBJDIR)/ncbalance.o: $(CORE_obj) $(OBJDIR)/ncglobvars.o src/models/fluxLS/ncba
 $(OBJDIR)/ncconservative.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncbalance.o src/models/fluxLS/ncconservative.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncconservative.f90 -o $@
 
-$(OBJDIR)/lsconstitutive.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncboundary.o src/models/fluxLS/lsconstitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/lsconstitutive.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncboundary.o $(OBJDIR)/nchydroflow.o src/models/fluxLS/lsconstitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/lsconstitutive.f90 -o $@
 
 
-$(OBJDIR)/init_netcdf.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/nctools.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncdem.o $(OBJDIR)/ncmesh.o $(OBJDIR)/ncmap.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncsupg.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncconservative.o $(OBJDIR)/ncrouting.o src/models/fluxLS/init_netcdf.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/init_netcdf.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/nctools.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncdem.o $(OBJDIR)/ncmesh.o $(OBJDIR)/ncmap.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncconservative.o $(OBJDIR)/ncrouting.o src/models/fluxLS/init_netcdf.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/init_netcdf.f90 -o $@
 
 
-$(OBJDIR)/ncpointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/lsconstitutive.o $(OBJDIR)/ncsupg.o $(OBJDIR)/ncboundary.o src/models/fluxLS/ncpointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ncpointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/lsconstitutive.o $(OBJDIR)/stabilization.o $(OBJDIR)/ncboundary.o src/models/fluxLS/ncpointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncpointers.f90 -o $@
 
 

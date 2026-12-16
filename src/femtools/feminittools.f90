@@ -158,8 +158,11 @@ module feminittools
         end do
       end do
 
-      ! boundary facets for flux conditions and boundary fluxes; ADEnc manages its node boundary IDs itself
-      if (trim(drutes_config%name) /= "ADEnc") call init_bfaces()
+      ! global facet table (models may have built it already)
+      call init_facets()
+
+      ! boundary facets for flux conditions and boundary fluxes, unless a model manages its boundary node IDs itself
+      if (all(pde(:)%facet_bc)) call init_bfaces()
 
       call reorder()
 
@@ -779,7 +782,7 @@ module feminittools
                   rank = max(rank, 3_ikind)
                 case(4)
                   rank = max(rank, 2_ikind)
-                case(2)
+                case(2, 5)
                   rank = max(rank, 1_ikind)
               end select
             end do

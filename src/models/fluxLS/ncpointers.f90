@@ -28,7 +28,10 @@ contains
     integer(kind=ikind) :: i
 
     call netcdf()
+    ! ADEnc keeps its own boundary node IDs (active-domain mask), no boundary facets
+    pde(1)%facet_bc = .false.
     pde(1)%stabilize_element => adenc_element_corrections
+    pde(1)%stab_point => adenc_stab_point
     pde(1)%step_begin => conservative_begin
     pde(1)%step_end => conservative_end
     pde(1)%boundary_history => adenc_boundary_history
@@ -67,7 +70,7 @@ contains
     use pde_objs
     use global_objs
     use ncglobvars
-    use ncsupg, only: adenc_supg_element
+    use stabilization, only: supg_shock_element
 
     use ncconservative, only: conservative_element
     use ncbalance, only: balance_capture
@@ -90,13 +93,10 @@ contains
 
     end if
 
-    ! Stabilization augments the already assembled physical operator.
+    ! Stabilization augments the already assembled physical operator:
+    ! SUPG / shock capturing from femtools/stabilization.f90, switched on through pde_loc%stab
 
-    if ((LSsupg .and. LSsupg_factor > 0) .or. (LSshock .and. LSshock_factor > 0)) then
-
-      call adenc_supg_element(pde_loc, el_id, dt, quadpnt_in)
-
-    end if
+    call supg_shock_element(pde_loc, el_id, dt, quadpnt_in)
 
 
 

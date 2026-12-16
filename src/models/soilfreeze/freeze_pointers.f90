@@ -1,4 +1,6 @@
 module freeze_pointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   public :: freeze_processes, frz_pointers
   
   contains
@@ -89,6 +91,8 @@ module freeze_pointers
       pde(wat)%flux => all_fluxes
       do i=lbound(pde(wat)%bc,1), ubound(pde(wat)%bc,1)
         select case(pde(wat)%bc(i)%code)
+          case(robin_bc_code)
+            pde(wat)%bc(i)%value_fnc => robin_bc
           case(7)
             pde(wat)%bc(i)%value_fnc => Dirichlet_mass_bc
           case(8)
@@ -254,6 +258,8 @@ module freeze_pointers
       
       do i=lbound(pde(heat_proc)%bc,1), ubound(pde(heat_proc)%bc,1)
         select case(pde(heat_proc)%bc(i)%code)
+          case(robin_bc_code)
+            pde(heat_proc)%bc(i)%value_fnc => robin_bc
           case(1)
             pde(heat_proc)%bc(i)%value_fnc => heat_dirichlet
           case(2)
@@ -303,6 +309,8 @@ module freeze_pointers
         
           do i=lbound(pde(heat_solid)%bc,1), ubound(pde(heat_proc)%bc,1)
             select case(pde(heat_solid)%bc(i)%code)
+              case(robin_bc_code)
+                pde(heat_solid)%bc(i)%value_fnc => robin_bc
               case(1)
                 pde(heat_solid)%bc(i)%value_fnc => heat_dirichlet
               case(2)
@@ -347,6 +355,8 @@ module freeze_pointers
           pde(ice)%pde_fnc(ice)%zerord => icerate
           do i=lbound(pde(ice)%bc,1), ubound(pde(ice)%bc,1)
             select case(pde(ice)%bc(i)%code)
+              case(robin_bc_code)
+                pde(ice)%bc(i)%value_fnc => robin_bc
               case(1)
                 pde(ice)%bc(i)%value_fnc => heat_dirichlet
               case(2)

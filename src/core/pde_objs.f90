@@ -33,6 +33,11 @@ module pde_objs
   use globals
 !  use decomp_vars
   implicit none
+
+  !> input type of the Robin (transfer) boundary condition, the same in all models;
+  !! the inflow flux through the boundary is alpha*(u_ext - u), u is the solution, see dummy_procs::robin_bc;
+  !! input line: ID  20  n  alpha  u_ext, or ID  20  y  0  0 with the file ID.bc: time  alpha  u_ext
+  integer(kind=ikind), parameter, public :: robin_bc_code = 20
   
   
   type, public :: pde_fnc_str
@@ -92,6 +97,12 @@ module pde_objs
     integer(kind=ikind) :: code
     logical             :: file
     real(kind=rkind)    :: value
+    !> transfer coefficient alpha of the Robin condition (value = external value u_ext)
+    real(kind=rkind)    :: alpha = 0
+    !> .true. for a Robin condition (value_fnc returns code 5 and the Robin values in valarray), the facets with
+    !! this boundary ID are then integrated with the facet mass matrix; set by readbcvals for the input type
+    !! robin_bc_code, a model with its own Robin function sets it in its linker
+    logical             :: robin = .false.
     !>  value of the boundary condition, typically this is a function 
     procedure(bc_fnc), nopass, pointer    :: value_fnc
     !> in case of the Neumann boundary condition the value that is supplied into the system of equations contains only diffusion flux, and thus the convective flux should be subtracted 
@@ -106,6 +117,16 @@ module pde_objs
     integer(kind=ikind) :: xy_count
 
   end type boundary_vals
+
+  !> settings of the residual-based stabilizations (femtools/stabilization.f90)
+  type, public :: stabilization_str
+    !> streamline upwind Petrov-Galerkin
+    logical :: supg = .false.
+    real(kind=rkind) :: supg_factor = 1.0_rkind
+    !> residual-based shock capturing (crosswind artificial diffusion)
+    logical :: shock = .false.
+    real(kind=rkind) :: shock_factor = 1.0_rkind
+  end type stabilization_str
   
 
 
@@ -138,6 +159,13 @@ module pde_objs
     procedure(step_begin_fnc), pass(pde_loc), pointer :: step_begin => null()
     procedure(step_end_fnc), pass(pde_loc), pointer :: step_end => null()
     procedure(boundary_history_fnc), pass(pde_loc), pointer :: boundary_history => null()
+    !> stabilization settings, see femtools/stabilization.f90
+    type(stabilization_str) :: stab
+    !> optional model hook adjusting the pointwise coefficients used by the stabilization
+    !! (e.g. a reconstructed velocity field or extra sources); unassociated for most models
+    procedure(stab_point_fnc), pass(pde_loc), pointer :: stab_point => null()
+    !> .false. if the model manages its boundary node IDs itself, then no boundary facets are built
+    logical :: facet_bc = .true.
     ! Optional fixed active-element domain; absent for ordinary PDEs.
     logical, dimension(:), allocatable :: assembly_mask
     !> bc is allocated in read_inputs::readbcval
@@ -264,14 +292,10 @@ module pde_objs
       real(kind=rkind), intent(out), optional    :: value
       !> return type of boundary condition
       integer(kind=ikind), intent(out), optional :: code
-      !> return vector of values, useful for Robin boundary
-      !! Robin boundary is defined as
-      !! \f[ a \pdv {p}{\vec{n}} + b p = c \f]
-      !! where p is the solution (scalar function)
-      !! then
-      !! valarray(1) = a
-      !! valarray(2) = b
-      !! valarray(3) = c
+      !> values of the Robin boundary condition (returned code 5), the inflow flux through the boundary is
+      !! \f[ q_{in} = \alpha (u_{ext} - u) + q_0, \f]
+      !! valarray(1) = alpha (transfer coefficient), valarray(2) = u_ext (external value), valarray(3) = q_0;
+      !! integrated per boundary facet in fem_tools::in2global (consistent facet mass matrix)
       !<
       real(kind=rkind), dimension(:), intent(out), optional :: valarray
       !> normal boundary vector
@@ -308,6 +332,24 @@ module pde_objs
       real(kind=rkind) :: value
 
     end function
+
+    !> model hook for femtools/stabilization.f90: on entry the coefficients evaluated from the
+    !! pde_fnc pointers at the integration point gpt of element el_id, the model may adjust them;
+    !! divq and divtensor (divergence of the velocity and of the diffusion tensor) enter as zeros;
+    !! if has_old is .true., cap_old is the capacity of the previous time level (conservative form)
+    subroutine stab_point_fnc(pde_loc, el_id, gpt, point, q, capacity, source, divq, divtensor, cap_old, has_old)
+
+      import :: pde_str, ikind, rkind, integpnt_str
+      class(pde_str), intent(in) :: pde_loc
+      integer(kind=ikind), intent(in) :: el_id, gpt
+      type(integpnt_str), intent(in) :: point
+      real(kind=rkind), dimension(:), intent(in out) :: q
+      real(kind=rkind), intent(in out) :: capacity, source, divq
+      real(kind=rkind), dimension(:), intent(in out) :: divtensor
+      real(kind=rkind), intent(out) :: cap_old
+      logical, intent(out) :: has_old
+
+    end subroutine stab_point_fnc
 
   end interface
 

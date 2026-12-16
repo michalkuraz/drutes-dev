@@ -5,7 +5,7 @@ module ncboundary
   use typy
   implicit none
   private
-  public :: read_adenc_banks, prepare_adenc_banks, bank_edge_terms
+  public :: read_adenc_banks, prepare_adenc_banks
   public :: active_node_element
   public :: adenc_open_element
 
@@ -57,24 +57,20 @@ contains
   subroutine prepare_adenc_banks(original_edge, close_exterior)
 
     use ncglobvars, only: bank_edges, ncfluxdata, addedbc, open_edges
-    use globals, only: nodes, elements
+    use globals, only: nodes, elements, facets
+    use geom_tools, only: init_facets
     use pde_objs, only: pde
     use core_tools, only: write_log
     integer(kind=ikind), dimension(:), intent(in) :: original_edge
     ! Manufactured closed-box tests may additionally close the external mesh.
     ! Production keeps external mesh boundaries separate from internal banks.
     logical, intent(in), optional :: close_exterior
-    ! Hash undirected active-triangle edges. A second occurrence is internal.
-    integer, dimension(:), allocatable :: head
-    integer, dimension(:), allocatable :: next
-    integer, dimension(:), allocatable :: lo
-    integer, dimension(:), allocatable :: hi
-    integer, dimension(:), allocatable :: owner
-    integer, dimension(:), allocatable :: local_edge
     logical, dimension(:), allocatable :: participating
     logical, dimension(:, :), allocatable :: interface_edges
-    integer :: e, k, a, b, bucket, item, item_count, buckets, nbanks
+    integer :: e, k, a, b, nbanks
+    integer(kind=ikind) :: f, other
     integer, dimension(2, 3), parameter :: ends = reshape([1, 2, 2, 3, 3, 1], [2, 3])
+    integer, dimension(3), parameter :: opposite = [3, 1, 2]
     character(len=256) :: message
 
     if (size(elements%data, 2) /= 3) then
@@ -108,114 +104,36 @@ contains
     pde(1)%assembly_mask = ncfluxdata%activeel
     allocate (participating(nodes%kolik))
     participating = .false.
-    buckets = 2*elements%kolik + 1
-    allocate (head(buckets), next(3*elements%kolik), lo(3*elements%kolik), hi(3*elements%kolik), &
-              owner(3*elements%kolik), local_edge(3*elements%kolik))
-    head = 0
-    item_count = 0
+    ! edge topology from the global facet table; ADEnc edge k joins local nodes (k, k+1),
+    ! i.e. it is the facet opposite local vertex opposite(k)
+    call init_facets()
+    allocate (interface_edges(3, elements%kolik))
+    interface_edges = .false.
 
     do e = 1, elements%kolik
 
       if (.not. ncfluxdata%activeel(e)) then
-
         cycle
-
       end if
 
       participating(elements%data(e, :)) = .true.
 
       do k = 1, 3
 
-        a = minval(elements%data(e, ends(:, k)))
-        b = maxval(elements%data(e, ends(:, k)))
-        bucket = int(modulo(31_8*int(a, 8) + int(b, 8), int(buckets, 8))) + 1
-        item = head(bucket)
+        f = elements%facet(e, opposite(k))
 
-        do while (item /= 0)
+        if (facets%el(f, 1) /= e .and. facets%el(f, 2) /= e) then
+          error stop 'Nonmanifold ADEnc active edge'
+        end if
 
-          if (lo(item) == a .and. hi(item) == b) then
+        other = facets%el(f, 1) + facets%el(f, 2) - e
 
-            exit
-
-          end if
-
-          item = next(item)
-
-        end do
-
-        if (item == 0) then
-
-          item_count = item_count + 1
-          item = item_count
-          lo(item) = a
-          hi(item) = b
-          owner(item) = e
-          local_edge(item) = k
-          next(item) = head(bucket)
-          head(bucket) = item
+        if (other == 0) then
           bank_edges(k, e) = .true.
-
-        else
-
-          if (owner(item) == 0) then
-
-            error stop 'Nonmanifold ADEnc active edge'
-
-          end if
-
-          bank_edges(local_edge(item), owner(item)) = .false.
-          owner(item) = 0
-
+        else if (.not. ncfluxdata%activeel(other)) then
+          bank_edges(k, e) = .true.
+          interface_edges(k, e) = .true.
         end if
-
-      end do
-
-    end do
-
-    allocate (interface_edges(3, elements%kolik))
-    interface_edges = .false.
-
-    do e = 1, elements%kolik
-
-      if (ncfluxdata%activeel(e)) then
-
-        cycle
-
-      end if
-
-
-      do k = 1, 3
-
-        a = minval(elements%data(e, ends(:, k)))
-        b = maxval(elements%data(e, ends(:, k)))
-        bucket = int(modulo(31_8*int(a, 8) + int(b, 8), int(buckets, 8))) + 1
-        item = head(bucket)
-
-        do while (item /= 0)
-
-          if (lo(item) == a .and. hi(item) == b) then
-
-            exit
-
-          end if
-
-          item = next(item)
-
-        end do
-
-        if (item == 0) then
-
-          cycle
-
-        end if
-
-        if (owner(item) == 0) then
-
-          error stop 'Nonmanifold active/inactive ADEnc interface'
-
-        end if
-
-        interface_edges(local_edge(item), owner(item)) = .true.
 
       end do
 
@@ -325,39 +243,6 @@ contains
 
   end function active_node_element
 
-  pure subroutine bank_edge_terms(edge, length, normal_flux, dt, matrix)
-
-    integer, dimension(2), intent(in) :: edge
-    real(kind=rkind), intent(in) :: length
-    real(kind=rkind), dimension(2), intent(in) :: normal_flux
-    real(kind=rkind), intent(in) :: dt
-    real(kind=rkind), dimension(3, 3), intent(out) :: matrix
-    real(kind=rkind) :: s
-    real(kind=rkind), dimension(3) :: basis
-    integer :: g, i, j
-
-    matrix = 0
-
-    do g = 1, 2
-
-      s = (1 + (2*g - 3)/sqrt(3.0_rkind))/2
-      basis = 0
-      basis(edge(1)) = 1 - s
-      basis(edge(2)) = s
-
-      do j = 1, 3
-
-        do i = 1, 3
-
-          matrix(i, j) = matrix(i, j) + dt*length/2*normal_flux(g)*basis(i)*basis(j)
-
-        end do
-
-      end do
-
-    end do
-
-  end subroutine bank_edge_terms
 
 
 
@@ -366,44 +251,43 @@ contains
 
   subroutine adenc_open_element(el_id, dt, matrix)
 
-    use globals, only: nodes, elements
+    use globals, only: nodes, elements, facets
     use ncglobvars, only: open_edges, ncfluxdata, ora_di_ini, adenc_coefficient_time
     use netcdfflux, only: ncflux_get_xy_cell
     use ncfluxarea, only: ncflux_active_width
     use nchydroflow, only: LShydro, hydro_normal_flux
+    use geom_tools, only: facet_outward_normal
+    use facet_integrals, only: facet_gauss_points, facet_mass_matrix
+
     integer(kind=ikind), intent(in) :: el_id
     real(kind=rkind), intent(in) :: dt
     real(kind=rkind), dimension(3, 3), intent(out) :: matrix
-    integer, dimension(2, 3), parameter :: ends = reshape([1, 2, 2, 3, 3, 1], [2, 3])
-    real(kind=rkind), dimension(2) :: a
-    real(kind=rkind), dimension(2) :: b
+    ! ADEnc edge k joins local nodes (k, k+1) = facet opposite local vertex opposite(k)
+    integer(kind=ikind), dimension(3), parameter :: opposite = [3, 1, 2]
     real(kind=rkind), dimension(2) :: center
+    real(kind=rkind), dimension(3) :: nout
     real(kind=rkind), dimension(2) :: normal
     real(kind=rkind), dimension(2) :: point
-    real(kind=rkind) :: length
-    real(kind=rkind) :: s
+    real(kind=rkind), dimension(2, 2) :: pts
     real(kind=rkind) :: Q
     real(kind=rkind) :: W
     real(kind=rkind), dimension(2) :: qn
     real(kind=rkind), dimension(3, 3) :: part
-    integer :: k, g
+    integer(kind=ikind) :: k, kc
+    integer :: g
     logical :: ok
     character(len=1024) :: message
 
     matrix = 0
 
     if (.not. allocated(open_edges)) then
-
       error stop 'Conservative exterior topology not initialized'
-
     end if
 
     W = ncflux_active_width(el_id)
 
     if (W <= 0) then
-
       return
-
     end if
 
     center = sum(nodes%data(elements%data(el_id, :), 1:2), dim=1)/3
@@ -411,76 +295,47 @@ contains
     do k = 1, 3
 
       if (.not. open_edges(k, el_id)) then
-
         cycle
-
       end if
 
-      a = nodes%data(elements%data(el_id, ends(1, k)), 1:2)
-      b = nodes%data(elements%data(el_id, ends(2, k)), 1:2)
-      length = norm2(b - a)
+      kc = opposite(k)
 
-      if (length <= 0) then
-
+      if (facets%measure(elements%facet(el_id, kc)) <= 0) then
         error stop 'Degenerate conservative exterior edge'
-
       end if
 
-      normal = [b(2) - a(2), a(1) - b(1)]/length
-
-      if (dot_product(normal, center - (a + b)/2) > 0) then
-
-        normal = -normal
-
-      end if
-
+      nout = facet_outward_normal(el_id, kc)
+      normal = nout(1:2)
 
       if (LShydro) then
-
-        qn = hydro_normal_flux(int(el_id), k)
-
+        qn = hydro_normal_flux(int(el_id), int(k))
         if (any(qn < -1.e-12_rkind)) then
-
           error stop 'Reconstructed outlet became inflow'
-
         end if
-
-        call bank_edge_terms(ends(:, k), length, qn, dt, part)
-        matrix = matrix - part
-        cycle
-
+      else
+        call facet_gauss_points(el_id, kc, 2_ikind, pts)
+        do g = 1, 2
+          point = pts(g, :)
+          point = point + 1.e-8_rkind*(center - point)
+          call ncflux_get_xy_cell(point(1), point(2), &
+                                  ora_di_ini + int(adenc_coefficient_time()/86400.0_rkind)*24, Q, ok, message)
+          qn(g) = 0
+          if (ok .and. Q > 0) then
+            qn(g) = Q/W*dot_product(ncfluxdata%fluxvct(el_id, :), normal)
+          end if
+          if (qn(g) < -1.e-12_rkind) then
+            print *, 'Unspecified ADEnc exterior inflow at element/edge:', el_id, k
+            error stop 'Label exterior inflow with an explicit Dirichlet inlet'
+          end if
+        end do
       end if
 
-      do g = 1, 2
-
-        s = (1 + (2*g - 3)/sqrt(3.0_rkind))/2
-        point = (1 - s)*a + s*b
-        point = point + 1.e-8_rkind*(center - point)
-        call ncflux_get_xy_cell(point(1), point(2), &
-                                ora_di_ini + int(adenc_coefficient_time()/86400.0_rkind)*24, Q, ok, message)
-        qn(g) = 0
-
-        if (ok .and. Q > 0) then
-
-          qn(g) = Q/W*dot_product(ncfluxdata%fluxvct(el_id, :), normal)
-
-        end if
-
-
-        if (qn(g) < -1.e-12_rkind) then
-
-          print *, 'Unspecified ADEnc exterior inflow at element/edge:', el_id, k
-          error stop 'Label exterior inflow with an explicit Dirichlet inlet'
-
-        end if
-
-      end do
-
-      call bank_edge_terms(ends(:, k), length, qn, dt, part)
-      matrix = matrix - part ! negative equation sign: -dt integral Ni*Jn
+      ! outflow term int_F dt*(q.n) phi_i phi_j, negative equation sign: -dt integral Ni*Jn
+      call facet_mass_matrix(el_id, kc, dt*qn, part)
+      matrix = matrix - part
 
     end do
 
-  end subroutine
+  end subroutine adenc_open_element
 
 end module ncboundary

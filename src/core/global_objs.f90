@@ -312,7 +312,31 @@ module global_objs
     !> .true. if the tagged facet lies inside the domain and was already assigned to the neighbouring
     !! tetrahedron; its flux is applied and reported only once (on the first tetrahedron)
     logical, dimension(:,:), allocatable :: bfacedup
+    !> global facet ID of the element facet opposite local vertex k, facet(element, k);
+    !! filled by geom_tools::init_facets, see the type facets_str
+    integer(kind=ikind), dimension(:,:), allocatable :: facet
   end type element
+
+  !> global table of the mesh facets (1D: points, 2D: edges, 3D: faces), filled by geom_tools::init_facets;
+  !! facets are numbered in the order of first appearance (elements 1..n, local index 1..D+1)
+  type, public :: facets_str
+    !> number of facets
+    integer(kind=ikind) :: kolik = 0
+    !> node IDs of facet f in ascending order, data(f, 1:D)
+    integer(kind=ikind), dimension(:,:), allocatable :: data
+    !> elements sharing facet f, el(f,1) < el(f,2); el(f,2) = 0 at the mesh boundary
+    integer(kind=ikind), dimension(:,:), allocatable :: el
+    !> local facet index (= opposite local vertex) of facet f in el(f,1) and el(f,2)
+    integer(kind=ikind), dimension(:,:), allocatable :: loc
+    !> facet measure (1D: 1, 2D: length, 3D: area)
+    real(kind=rkind), dimension(:), allocatable :: measure
+    !> unit normal pointing out of el(f,1), normal(f, 1:D)
+    real(kind=rkind), dimension(:,:), allocatable :: normal
+    !> facet centroid, center(f, 1:D)
+    real(kind=rkind), dimension(:,:), allocatable :: center
+    !> number of facets shared by more than two elements (non-manifold mesh); such extra elements are not in el(:,:)
+    integer(kind=ikind) :: nonmanifold = 0
+  end type facets_str
 
 
   

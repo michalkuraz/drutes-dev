@@ -1,5 +1,7 @@
 module nctools
-  public :: utm2latlong
+  public :: utm2latlong, latlong2utm
+  !> shared NetCDF grid helpers
+  public :: adjust_longitude_to_grid, bilinear, binary_search_bracket, is_fill
   contains
   
   subroutine utm2latlong(x, y, latit, longit)
@@ -210,6 +212,178 @@ module nctools
 
   end subroutine ncelslope
 
+
+
+  !> latitude/longitude [deg] to UTM coordinates in the zone geograzone (WGS84)
+  subroutine latlong2utm(latit, longit, x, y)
+    use typy
+    use ncglobvars, only: geograzone
+    real(kind=rkind), intent(in)  :: latit, longit
+    real(kind=rkind), intent(out) :: x, y
+
+    real(kind=rkind) :: a, f, e2, ep2, k0
+    real(kind=rkind) :: pi
+    real(kind=rkind) :: lat_rad, lon_rad, lambda0
+    real(kind=rkind) :: n, t, c, aa, meridian_arc
+    logical :: is_south
+
+    pi = 4.0_rkind * atan(1.0_rkind)
+
+    a  = 6378137.0_rkind
+    f  = 1.0_rkind / 298.257223563_rkind
+    e2 = f * (2.0_rkind - f)
+    ep2 = e2 / (1.0_rkind - e2)
+    k0 = 0.9996_rkind
+
+    lat_rad = latit  * pi / 180.0_rkind
+    lon_rad = longit * pi / 180.0_rkind
+
+    lambda0 = (geograzone * 6.0_rkind - 183.0_rkind) * pi / 180.0_rkind
+
+    n  = a / sqrt(1.0_rkind - e2 * sin(lat_rad)**2)
+    t  = tan(lat_rad)**2
+    c  = ep2 * cos(lat_rad)**2
+    aa = cos(lat_rad) * (lon_rad - lambda0)
+
+    meridian_arc = a * ( &
+        (1.0_rkind - e2/4.0_rkind - 3.0_rkind*e2**2/64.0_rkind - 5.0_rkind*e2**3/256.0_rkind) * lat_rad &
+      - (3.0_rkind*e2/8.0_rkind + 3.0_rkind*e2**2/32.0_rkind + 45.0_rkind*e2**3/1024.0_rkind) * sin(2.0_rkind*lat_rad) &
+      + (15.0_rkind*e2**2/256.0_rkind + 45.0_rkind*e2**3/1024.0_rkind) * sin(4.0_rkind*lat_rad) &
+      - (35.0_rkind*e2**3/3072.0_rkind) * sin(6.0_rkind*lat_rad) )
+
+    x = k0 * n * ( &
+          aa &
+        + (1.0_rkind - t + c) * aa**3 / 6.0_rkind &
+        + (5.0_rkind - 18.0_rkind*t + t**2 + 72.0_rkind*c - 58.0_rkind*ep2) * aa**5 / 120.0_rkind )
+
+    x = x + 500000.0_rkind
+
+    y = k0 * ( &
+          meridian_arc &
+        + n * tan(lat_rad) * ( &
+            aa**2 / 2.0_rkind &
+          + (5.0_rkind - t + 9.0_rkind*c + 4.0_rkind*c**2) * aa**4 / 24.0_rkind &
+          + (61.0_rkind - 58.0_rkind*t + t**2 + 600.0_rkind*c - 330.0_rkind*ep2) * aa**6 / 720.0_rkind ) )
+
+    is_south = latit < 0.0_rkind
+
+    if (is_south) then
+      y = y + 10000000.0_rkind
+    end if
+
+  end subroutine latlong2utm
+
+
+  !> shift lon0 by 360 deg to match the longitude convention of the grid lon_arr
+  pure function adjust_longitude_to_grid(lon_arr, lon0) result(x)
+    use typy
+    real(kind=rkind), dimension(:), intent(in) :: lon_arr
+    real(kind=rkind), intent(in)               :: lon0
+    real(kind=rkind) :: x
+    real(kind=rkind) :: lonmin, lonmax
+
+    lonmin = minval(lon_arr)
+    lonmax = maxval(lon_arr)
+    x = lon0
+
+    if (lonmin >= 0.0_rkind .and. x < 0.0_rkind) then
+      x = x + 360.0_rkind
+    end if
+
+    if (lonmax <= 180.0_rkind .and. x > 180.0_rkind) then
+      x = x - 360.0_rkind
+    end if
+
+  end function adjust_longitude_to_grid
+
+
+  !> bilinear interpolation in a grid cell, wx, wy in [0,1]
+  pure function bilinear(z11, z12, z21, z22, wx, wy) result(z)
+    use typy
+    real(kind=rkind), intent(in) :: z11, z12, z21, z22, wx, wy
+    real(kind=rkind) :: z
+
+    z = (1.0_rkind - wx)*(1.0_rkind - wy)*z11 + &
+         wx            *(1.0_rkind - wy)*z12 + &
+        (1.0_rkind - wx)*wy            *z21 + &
+         wx            *wy             *z22
+
+  end function bilinear
+
+
+  !> indices i1, i2 = i1+1 of the interval of the monotone array arr containing x
+  subroutine binary_search_bracket(arr, x, i1, i2, ok)
+    use typy
+    real(kind=rkind), dimension(:), intent(in) :: arr
+    real(kind=rkind), intent(in)               :: x
+    integer(kind=ikind), intent(out)           :: i1, i2
+    logical, intent(out)                       :: ok
+
+    integer(kind=ikind) :: lo, hi, mid, n
+    logical :: ascending
+
+    ok = .false.
+    i1 = -1_ikind
+    i2 = -1_ikind
+
+    n = size(arr, kind=ikind)
+
+    if (n < 2_ikind) then
+      return
+    end if
+
+    ascending = (arr(n) > arr(1))
+
+    if (ascending) then
+      if (x < arr(1) .or. x > arr(n)) return
+    else
+      if (x > arr(1) .or. x < arr(n)) return
+    end if
+
+    if (abs(x - arr(n)) < 100.0_rkind*epsilon(1.0_rkind)) then
+      i1 = n - 1_ikind
+      i2 = n
+      ok = .true.
+      return
+    end if
+
+    lo = 1_ikind
+    hi = n
+
+    do while (hi - lo > 1_ikind)
+      mid = (lo + hi)/2_ikind
+
+      if (ascending) then
+        if (x >= arr(mid)) then
+          lo = mid
+        else
+          hi = mid
+        end if
+      else
+        if (x <= arr(mid)) then
+          lo = mid
+        else
+          hi = mid
+        end if
+      end if
+    end do
+
+    i1 = lo
+    i2 = hi
+    ok = .true.
+
+  end subroutine binary_search_bracket
+
+
+  !> .true. if z equals the NetCDF fill value
+  pure logical function is_fill(z, fill_value)
+    use typy
+    real(kind=rkind), intent(in) :: z, fill_value
+
+    is_fill = abs(z - fill_value) < &
+      100.0_rkind*epsilon(1.0_rkind)*max(1.0_rkind, abs(fill_value))
+
+  end function is_fill
 
 end module nctools
 

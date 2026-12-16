@@ -27,6 +27,7 @@ module geom_tools
   public :: inside3D
   public :: freedrainage_flux
   public :: facet_local, facet_measure, facet_normal
+  public :: init_facets, facet_outward_normal, inside_quad
   public :: triarea
   public :: tetravol
   public :: dist
@@ -2420,6 +2421,159 @@ module geom_tools
 
   !> Local vertex indices of facet k of a simplex element in dimension D: the facet opposite vertex k
   !! (1D: a point, 2D: an edge, 3D: a triangle), ordered ascending.
+
+  !> builds the global facet table facets (see global_objs::facets_str) and elements%facet,
+  !! for any dimension; it needs only the element-node connectivity, so models may call it
+  !! before feminit; it is built once (the second call returns immediately)
+  subroutine init_facets()
+    use typy
+    use globals
+    use global_objs
+    use core_tools
+
+    integer(kind=ikind) :: D, n, maxf, nb, el, k, j, i, f, item, nfacet, nnonman, tmp
+    integer(kind=ikind), dimension(3) :: fl, key
+    integer(kind=8) :: h
+    integer(kind=ikind), dimension(:), allocatable :: head, next
+    integer(kind=ikind), dimension(:,:), allocatable :: fdata, fel, floc
+    real(kind=rkind), dimension(3) :: nv, cnt
+    real(kind=rkind), dimension(2) :: a, b
+
+    if (allocated(elements%facet)) RETURN
+
+    D = drutes_config%dimen
+    n = elements%kolik
+    maxf = n*(D+1)
+    nb = 2*maxf + 1
+
+    allocate(elements%facet(n, D+1))
+    elements%facet = 0
+    allocate(head(nb), next(maxf), fdata(maxf, D), fel(maxf, 2), floc(maxf, 2))
+    head = 0
+    fel = 0
+    floc = 0
+    nfacet = 0
+    nnonman = 0
+
+    do el=1, n
+      do k=1, D+1
+        fl = facet_local(k, D)
+        key = 0
+        key(1:D) = elements%data(el, fl(1:D))
+        ! sort the facet nodes
+        do i=2, D
+          tmp = key(i)
+          j = i - 1
+          do while (j >= 1)
+            if (key(j) <= tmp) EXIT
+            key(j+1) = key(j)
+            j = j - 1
+          end do
+          key(j+1) = tmp
+        end do
+        h = 0
+        do j=1, D
+          h = modulo(h*1000003_8 + int(key(j), 8), int(nb, 8))
+        end do
+        item = head(h+1)
+        do while (item /= 0)
+          if (all(fdata(item, 1:D) == key(1:D))) EXIT
+          item = next(item)
+        end do
+        if (item == 0) then
+          nfacet = nfacet + 1
+          item = nfacet
+          fdata(item, 1:D) = key(1:D)
+          fel(item, 1) = el
+          floc(item, 1) = k
+          next(item) = head(h+1)
+          head(h+1) = item
+        else if (fel(item, 2) == 0) then
+          fel(item, 2) = el
+          floc(item, 2) = k
+        else
+          nnonman = nnonman + 1
+        end if
+        elements%facet(el, k) = item
+      end do
+    end do
+
+    facets%kolik = nfacet
+    facets%nonmanifold = nnonman
+    if (allocated(facets%data)) deallocate(facets%data, facets%el, facets%loc, facets%measure, facets%normal, facets%center)
+    allocate(facets%data(nfacet, D), facets%el(nfacet, 2), facets%loc(nfacet, 2), facets%measure(nfacet), &
+             facets%normal(nfacet, D), facets%center(nfacet, D))
+    facets%data = fdata(1:nfacet, :)
+    facets%el = fel(1:nfacet, :)
+    facets%loc = floc(1:nfacet, :)
+
+    do f=1, nfacet
+      el = facets%el(f, 1)
+      k = facets%loc(f, 1)
+      facets%center(f, :) = 0
+      do j=1, D
+        facets%center(f, :) = facets%center(f, :) + nodes%data(facets%data(f, j), 1:D)
+      end do
+      facets%center(f, :) = facets%center(f, :)/D
+      select case(D)
+        case(1)
+          facets%measure(f) = 1.0_rkind
+          nv = facet_normal(el, k)
+          facets%normal(f, 1) = nv(1)
+        case(2)
+          a = nodes%data(facets%data(f, 1), 1:2)
+          b = nodes%data(facets%data(f, 2), 1:2)
+          facets%measure(f) = norm2(b - a)
+          facets%normal(f, :) = [b(2) - a(2), a(1) - b(1)]/facets%measure(f)
+          cnt(1:2) = (nodes%data(elements%data(el, 1), 1:2) + nodes%data(elements%data(el, 2), 1:2) + &
+                      nodes%data(elements%data(el, 3), 1:2))/3
+          if (dot_product(facets%normal(f, :), cnt(1:2) - (a + b)/2) > 0) facets%normal(f, :) = -facets%normal(f, :)
+        case(3)
+          facets%measure(f) = facet_measure(el, k)
+          facets%normal(f, :) = facet_normal(el, k)
+      end select
+    end do
+
+    call write_log("number of mesh facets:", int1=nfacet, text2="of them at the mesh boundary:", &
+                   int2=count(facets%el(:, 2) == 0, kind=ikind))
+    if (nnonman > 0) then
+      call write_log("WARNING: facets shared by more than two elements (non-manifold mesh):", int1=nnonman)
+    end if
+
+  end subroutine init_facets
+
+
+  !> unit normal of the facet opposite local vertex k of element el, pointing out of el (from the facet table)
+  function facet_outward_normal(el, k) result(nout)
+    use typy
+    use globals
+    use global_objs
+    integer(kind=ikind), intent(in) :: el, k
+    real(kind=rkind), dimension(3) :: nout
+    integer(kind=ikind) :: f, D
+
+    D = drutes_config%dimen
+    f = elements%facet(el, k)
+    nout = 0
+    nout(1:D) = facets%normal(f, 1:D)
+    if (facets%el(f, 1) /= el) nout(1:D) = -nout(1:D)
+
+  end function facet_outward_normal
+
+
+  !> point bod inside the 2D quadrilateral quad(4,2) (convex, nodes ordered around), boundary included;
+  !! tested as the two triangles (1,2,3) and (1,3,4)
+  function inside_quad(quad, bod) result(true)
+    use typy
+    real(kind=rkind), dimension(4, 2), intent(in) :: quad
+    real(kind=rkind), dimension(:), intent(in) :: bod
+    logical :: true
+
+    true = inside(quad([1, 2, 3], :), bod, dimen_input=2_ikind)
+    if (.not. true) true = inside(quad([1, 3, 4], :), bod, dimen_input=2_ikind)
+
+  end function inside_quad
+
   pure function facet_local(k, D) result(fl)
     use typy
     integer(kind=ikind), intent(in) :: k, D

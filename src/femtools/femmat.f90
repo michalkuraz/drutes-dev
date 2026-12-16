@@ -351,12 +351,16 @@ module femmat
       use capmat
       use stiffmat
       use geom_tools
+      use facet_integrals, only: facet_mass_matrix, facet_load_vector
 
       integer(kind=ikind) :: i, j, k, ll, proc, limits, kk, kkk, nd, m, maxid, facecode, savededge, D, idf
       integer(kind=ikind), dimension(3) :: facend
       real(kind=rkind) :: value, facearea, faceval, savedtime
       real(kind=rkind), dimension(:), allocatable :: unew, rloc
       real(kind=rkind), dimension(:,:), allocatable :: rnode, known
+      real(kind=rkind), dimension(3) :: robin, coef
+      real(kind=rkind), dimension(4,4) :: mrob
+      real(kind=rkind), dimension(4) :: brob
       logical, dimension(:), allocatable :: bcelement
       integer(kind=ikind), dimension(:), allocatable :: bccode
       type(bcpts_str) :: bcpts
@@ -451,6 +455,27 @@ module femmat
             facearea = facet_measure(i, kk)
             bcpts%border = facend(1:D)
             bcpts%extpt = kk
+            ! Robin facet: outflow int_F (alpha*u - alpha*u_ext - q_0) phi_i, the same integration as in2global
+            if (m > 0) then
+              if (pde(proc)%bc(m)%robin) then
+                nd = elements%data(i, facend(1))
+                savededge = nodes%edge(nd)
+                nodes%edge(nd) = m
+                call pde(proc)%bc(m)%value_fnc(pde(proc), i, facend(1), valarray=robin)
+                nodes%edge(nd) = savededge
+                coef(1:D) = robin(1)
+                call facet_mass_matrix(i, kk, coef(1:D), mrob(1:D+1, 1:D+1))
+                coef(1:D) = robin(1)*robin(2) + robin(3)
+                call facet_load_vector(i, kk, coef(1:D), brob(1:D+1))
+                brob(1:D+1) = matmul(mrob(1:D+1, 1:D+1), unew((proc-1)*limits+1:(proc-1)*limits+D+1)) - brob(1:D+1)
+                do ll=1, D+1
+                  nd = elements%data(i, ll)
+                  bcid_flux(m, proc) = bcid_flux(m, proc) + brob(ll)
+                  known(nd, proc) = known(nd, proc) + brob(ll)
+                end do
+                cycle
+              end if
+            end if
             do kkk=1, D
               ll = facend(kkk)
               if (bccode(ll + (proc-1)*limits) == 1 .or. bccode(ll + (proc-1)*limits) == 4) cycle
@@ -467,6 +492,12 @@ module femmat
                 call pde(proc)%bc(idf)%value_fnc(pde(proc), element=i, node=ll, value=faceval, bcpts=bcpts)
                 bcid_flux(idf, proc) = bcid_flux(idf, proc) - faceval*facearea/D
                 known(nd, proc) = known(nd, proc) - faceval*facearea/D
+              else if (facecode == 5) then
+                ! Robin node on a facet with mixed node IDs (lumped, as in in2global)
+                call pde(proc)%bc(idf)%value_fnc(pde(proc), i, ll, valarray=robin)
+                faceval = (robin(1)*(unew(ll + (proc-1)*limits) - robin(2)) - robin(3))*facearea/D
+                bcid_flux(idf, proc) = bcid_flux(idf, proc) + faceval
+                known(nd, proc) = known(nd, proc) + faceval
               end if
               nodes%edge(nd) = savededge
             end do

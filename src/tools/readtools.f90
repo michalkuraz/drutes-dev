@@ -1093,7 +1093,8 @@ module readtools
       integer, intent(in) :: unitW
       type(boundary_vals), dimension(:), allocatable, intent(out) :: struct
       integer(kind=ikind), intent(in) :: dimen
-      ! ADEnc reserves an inactive boundary even when no mesh node uses it.
+      !> optional: the boundary IDs must be exactly 101..highest_boundary_id and listed in this order;
+      !! used by models that reserve a boundary ID not present in the mesh (e.g. an inactive-domain mask)
       integer(kind=ikind), intent(in), optional :: highest_boundary_id
       !> directory name, where data with boundary condition are stored
       character(len=*), intent(in) :: dirname
@@ -1116,7 +1117,7 @@ module readtools
       
       if (present(highest_boundary_id)) then
         if (highest_boundary_id /= ubound(struct,1) .or. maxval(nodes%edge) > highest_boundary_id) &
-          error stop "Inconsistent ADEnc boundary range"
+          error stop "Inconsistent boundary ID range: the mesh uses an ID above the reserved range"
       else if (maxval(nodes%edge) /= ubound(struct,1)) then
        inquire(unit=unitW, name=filename)
         if (maxval(nodes%edge)-100 - dimen == ubound(measured_pts,1) ) then
@@ -1157,10 +1158,21 @@ module readtools
           call file_error(unitW, trim(msg))
         end if
 
+        ! Robin condition: ID  type  n  alpha  u_ext  (transfer coefficient and external value)
+        struct(i)%robin = (struct(i)%code == robin_bc_code)
+        if (struct(i)%code == robin_bc_code .and. .not. struct(i)%file) then
+          backspace(unitW)
+          read(unit=unitW, fmt=*, iostat=ierr) struct(i)%ID, struct(i)%code, y_file, struct(i)%alpha, struct(i)%value
+          if (ierr /= 0) then
+            call file_error(unitW, "the Robin boundary condition (type 20) requires two values: alpha  u_ext")
+          end if
+          if (struct(i)%alpha < 0) call file_error(unitW, "the Robin transfer coefficient alpha must not be negative")
+        end if
+
         if (present(highest_boundary_id)) then
           if (struct(i)%ID /= i) then
-            write(*,*) "ADEnc boundary records must be ordered from 101; expected ID", i
-            error stop "Incorrect ADEnc boundary ID"
+            write(*,*) "Boundary records must be ordered from 101; expected ID", i
+            error stop "Incorrect boundary ID order"
           end if
         end if
 
@@ -1241,6 +1253,10 @@ module readtools
           end do
 
           struct(i)%series_pos = 1
+
+          if (struct(i)%code == robin_bc_code .and. ubound(struct(i)%series,2) < 3) then
+            call file_error(fileid, "the Robin boundary data file requires the columns: time  alpha  u_ext")
+          end if
        
           if (struct(i)%series(counter,1) < end_time) then
             call file_error(fileid, &

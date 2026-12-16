@@ -181,7 +181,7 @@ contains
     use ncmesh
     use ncmap
     use geom_tools
-    use ncsupg, only: read_adenc_supg
+    use ncconfig, only: read_adenc_stabilization
     use ncboundary, only: prepare_adenc_banks
     use nchydroflow, only: hydro_filter, hydro_initialize
     use ncrouting, only: read_adenc_routing, routing_apply_directions
@@ -242,7 +242,7 @@ contains
       call write_log(trim(errmsg))
 
     end do
-    call read_adenc_supg()
+    call read_adenc_stabilization()
 
     call fileread(Qmin, int(fileconf), ranges=(/0.0_rkind, huge(0.0_rkind)/), &
                   errmsg="incorrect Qmin definition in drutes.conf/netcdf/netcdf.conf")

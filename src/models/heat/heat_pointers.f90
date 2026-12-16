@@ -20,6 +20,8 @@
 !<
 
 module heat_pointers
+  use pde_objs, only: robin_bc_code
+  use dummy_procs, only: robin_bc
   public :: heat, heat_processes
   public :: heatlinker
 
@@ -111,6 +113,8 @@ module heat_pointers
 	  
       do i=lbound(pde_loc%bc,1), ubound(pde_loc%bc,1)
         select case(pde_loc%bc(i)%code)
+          case(robin_bc_code)
+            pde_loc%bc(i)%value_fnc => robin_bc
           case(1)
             pde_loc%bc(i)%value_fnc => heat_dirichlet
           case(2)

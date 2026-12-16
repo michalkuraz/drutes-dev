@@ -40,6 +40,8 @@ logical :: printedk
   !> tagged boundary facets read from the mesh file (gmsh lines in 2D, triangles in 3D):
   !! bfaces(i,1:D) = node ids, bfaces(i,D+1) = boundary ID
   integer(kind=ikind), dimension(:,:), allocatable, public :: bfaces
+  !> global facet table, see global_objs::facets_str and geom_tools::init_facets
+  type(facets_str), public :: facets
   !> conservative boundary flux rate per boundary ID and PDE for the last accepted time step,
   !! bcid_flux(ID, proc); filled by femmat::bcflux_conservative, written by postpro::write_bcfluxes
   real(kind=rkind), dimension(:,:), allocatable, public :: bcid_flux

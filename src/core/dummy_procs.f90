@@ -29,6 +29,7 @@
 module dummy_procs
 
   public :: dummy_scalar, dummy_vector, dummy_tensor, dummy_logical, time_check_ok
+  public :: robin_bc
   
   contains
 
@@ -120,5 +121,53 @@ module dummy_procs
       true = .true.
       
     end function time_check_ok
+
+
+    !> Robin (transfer) boundary condition, available in all models (input type pde_objs::robin_bc_code):
+    !! inflow flux q_in = alpha*(u_ext - u), with alpha and u_ext constant (bc%alpha, bc%value)
+    !! or from the file ID.bc (columns time, alpha, u_ext; the last record with time <= current time is used)
+    subroutine robin_bc(pde_loc, el_id, node_order, value, code, valarray, bcpts)
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+
+      class(pde_str), intent(in) :: pde_loc
+      integer(kind=ikind), intent(in)  :: el_id, node_order
+      real(kind=rkind), intent(out), optional    :: value
+      integer(kind=ikind), intent(out), optional :: code
+      real(kind=rkind), dimension(:), intent(out), optional :: valarray
+      type(bcpts_str), intent(in), optional :: bcpts
+
+      integer(kind=ikind) :: id, i, j
+      real(kind=rkind) :: alpha, uext
+
+      if (present(code)) code = 5
+
+      if (present(value) .or. present(valarray)) then
+        id = nodes%edge(elements%data(el_id, node_order))
+        if (pde_loc%bc(id)%file) then
+          j = ubound(pde_loc%bc(id)%series,1)
+          do i=1, ubound(pde_loc%bc(id)%series,1)
+            if (pde_loc%bc(id)%series(i,1) > time) then
+              j = max(i-1, 1_ikind)
+              EXIT
+            end if
+          end do
+          alpha = pde_loc%bc(id)%series(j,2)
+          uext = pde_loc%bc(id)%series(j,3)
+        else
+          alpha = pde_loc%bc(id)%alpha
+          uext = pde_loc%bc(id)%value
+        end if
+        if (present(value)) value = uext
+        if (present(valarray)) then
+          valarray = 0
+          valarray(1) = alpha
+          valarray(2) = uext
+        end if
+      end if
+
+    end subroutine robin_bc
 
 end module dummy_procs
