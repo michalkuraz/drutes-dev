@@ -320,6 +320,16 @@ module stiffmat
 
           end do
 
+          ! point sources (femtools/point_sources.f90): nodal loads int_el (L/|el|) phi_i = L/(D+1)
+          if (allocated(pde(iproc)%psrc_node)) then
+            if (pde(iproc)%psrc_load(el_id) /= 0) then
+              do i=1, limits
+                ii = i + (iproc-1)*limits
+                bside(ii) = bside(ii) - dt*pde(iproc)%psrc_node(el_id, i)
+              end do
+            end if
+          end if
+
         else
         
           layer = elements%material(el_id)

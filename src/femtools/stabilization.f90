@@ -329,6 +329,8 @@ contains
       call pde_loc%pde_fnc(1)%dispersion(pde_loc, layer, point, tensor=tensor(1:D, 1:D))
       reaction = pde_loc%pde_fnc(1)%reaction(pde_loc, layer, point)
       source = pde_loc%pde_fnc(1)%zerord(pde_loc, layer, point)
+      ! point sources: uniform density over the element (femtools/point_sources.f90)
+      if (allocated(pde_loc%psrc_load)) source = source + pde_loc%psrc_load(el_id)/elements%areas(el_id)
       divq = 0
       divtensor = 0
       has_old = .false.

@@ -36,6 +36,7 @@ module feminittools
   contains
     
     subroutine feminit()
+      use point_sources, only: init_point_sources
       use typy
       use integral
       use globals
@@ -160,6 +161,9 @@ module feminittools
 
       ! global facet table (models may have built it already)
       call init_facets()
+
+      ! point sources of the PDEs that define them (pde%psrc_file)
+      call init_point_sources()
 
       ! boundary facets for flux conditions and boundary fluxes, unless a model manages its boundary node IDs itself
       if (all(pde(:)%facet_bc)) call init_bfaces()

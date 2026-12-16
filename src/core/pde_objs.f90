@@ -164,6 +164,16 @@ module pde_objs
     !> optional model hook adjusting the pointwise coefficients used by the stabilization
     !! (e.g. a reconstructed velocity field or extra sources); unassociated for most models
     procedure(stab_point_fnc), pass(pde_loc), pointer :: stab_point => null()
+    !> point sources (femtools/point_sources.f90): the configuration file, set by the model linker
+    !! (empty = no point sources)
+    character(len=256) :: psrc_file = ""
+    !> total point-source load per element (source density = psrc_load/|element|), allocated only if
+    !! point sources are defined; used by the stabilizations
+    real(kind=rkind), dimension(:), allocatable :: psrc_load
+    !> nodal right-hand-side loads of the point sources, psrc_node(element, local node) = int_el s phi_i,
+    !! moved to the free nodes of the element if some of its nodes carry a Dirichlet condition;
+    !! added to the right-hand side in stiffmat::build_bvect
+    real(kind=rkind), dimension(:,:), allocatable :: psrc_node
     !> .false. if the model manages its boundary node IDs itself, then no boundary facets are built
     logical :: facet_bc = .true.
     ! Optional fixed active-element domain; absent for ordinary PDEs.

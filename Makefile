@@ -101,7 +101,7 @@ POINTERMAN_obj := $(OBJDIR)/manage_pointers.o
 RE_obj := $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_globals.o $(OBJDIR)/re_total.o $(OBJDIR)/re_pointers.o $(OBJDIR)/re_analytical.o $(OBJDIR)/re_evap_methods.o
 MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o
 TOOLS_obj := $(OBJDIR)/printtools.o $(OBJDIR)/simegen.o $(OBJDIR)/read_inputs.o $(OBJDIR)/drutes_init.o $(OBJDIR)/geom_tools.o $(OBJDIR)/postpro.o $(OBJDIR)/readtools.o $(OBJDIR)/objfnc.o $(OBJDIR)/datetime.o
-FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o
+FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/point_sources.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
 PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
 BOUSSINESQ_obj := $(OBJDIR)/boussglob.o $(OBJDIR)/boussread.o $(OBJDIR)/boussfnc.o $(OBJDIR)/bousspointers.o
@@ -365,7 +365,7 @@ $(OBJDIR)/bousspointers.o: $(CORE_obj) $(OBJDIR)/boussfnc.o $(OBJDIR)/boussglob.
 $(OBJDIR)/fem_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o src/femtools/fem_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/fem_tools.f90 -o $@
 
-$(OBJDIR)/feminittools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(RE_obj) $(PMAoo_obj) src/femtools/feminittools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/feminittools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(RE_obj) $(PMAoo_obj) $(OBJDIR)/point_sources.o src/femtools/feminittools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/feminittools.f90 -o $@
 
 $(OBJDIR)/stabilization.o: $(CORE_obj) src/femtools/stabilization.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -373,6 +373,9 @@ $(OBJDIR)/stabilization.o: $(CORE_obj) src/femtools/stabilization.f90 | $(BUILD)
 
 $(OBJDIR)/facet_integrals.o: $(CORE_obj) $(TOOLS_obj) src/femtools/facet_integrals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/facet_integrals.f90 -o $@
+
+$(OBJDIR)/point_sources.o: $(CORE_obj) $(TOOLS_obj) src/femtools/point_sources.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/femtools/point_sources.f90 -o $@
 
 $(OBJDIR)/capmat.o: $(CORE_obj) src/femtools/capmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/capmat.f90 -o $@

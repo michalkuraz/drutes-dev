@@ -26,10 +26,14 @@ contains
     use ncconservative
 
     integer(kind=ikind) :: i
+    logical :: psrc_exists
 
     call netcdf()
     ! ADEnc keeps its own boundary node IDs (active-domain mask), no boundary facets
     pde(1)%facet_bc = .false.
+    ! optional point sources, e.g. outlets of waste water treatment plants (femtools/point_sources.f90)
+    inquire(file='drutes.conf/netcdf/point_sources.conf', exist=psrc_exists)
+    if (psrc_exists) pde(1)%psrc_file = 'drutes.conf/netcdf/point_sources.conf'
     pde(1)%stabilize_element => adenc_element_corrections
     pde(1)%stab_point => adenc_stab_point
     pde(1)%step_begin => conservative_begin
