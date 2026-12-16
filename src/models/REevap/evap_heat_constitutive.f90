@@ -200,8 +200,7 @@ module evap_heat_constitutive
       call cond_vt(layer, quadpnt, Klvt(1:D, 1:D))
       
       flux_loc(1:D) = -matmul(cond(1:D, 1:D), gradT) +  qconvect(1:D)*pde(heat_ord)%getval(quadpnt)  &
-                - latentheat(quadpnt)*dens_liquid(quadpnt)*matmul(Kvh(1:D, 1:D),gradh) &
-                - latentheat(quadpnt)*dens_liquid(quadpnt)*matmul(Klvt(1:D, 1:D),gradT)
+                - latentheat(quadpnt)*dens_liquid(quadpnt)*matmul(Kvh(1:D, 1:D),gradh)
       
       if (present(flux)) then
         flux = flux_loc(1:D)
@@ -261,11 +260,11 @@ module evap_heat_constitutive
 !      qv = 0
       
       if (present(vector_out)) then
-        vector_out(1:D) = C_liq*dens_liquid(quadpnt)*ql + C_vap*relhumid(quadpnt)*dens_satvap(quadpnt)*qv
+        vector_out(1:D) = C_liq*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv
       end if
       
       if (present(scalar)) then
-        scalar = norm2(C_liq*dens_liquid(quadpnt)*ql + C_vap*relhumid(quadpnt)*dens_satvap(quadpnt)*qv)
+        scalar = norm2(C_liq*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv)
       end if
       
     end subroutine convection4heat

@@ -262,7 +262,7 @@ module evap_RE_constitutive
       
       call mualem(pde(re_ord), layer, quadpnt, tensor=Klht)
       
-      Klht = Klht * h * dgamma * 5 * 1.0_rkind/71.89 * dgamma 
+      Klht = Klht * h * 5 * 1.0_rkind/71.89 * dgamma 
 
     end subroutine cond_ht
     
@@ -385,7 +385,7 @@ module evap_RE_constitutive
       
       val = (ths-theta)*(drelhumiddT(quadpnt)*dens_satvap(quadpnt)/dens_liquid(quadpnt) + &
             relhumid(quadpnt) * drhosv_dT(quadpnt)/dens_liquid(quadpnt) + &
-            relhumid(quadpnt)*dens_liquid(quadpnt)*invdrhol_dT(quadpnt))
+            relhumid(quadpnt)*dens_satvap(quadpnt)*invdrhol_dT(quadpnt))
             
     
     end function dthetav_dtemp

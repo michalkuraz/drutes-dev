@@ -50,11 +50,12 @@ module evapbc4heat
       eps_s = min(0.9 + 0.18*vangen(pde(re_ord),  layer, quadpnt), 1.0_rkind)
       
       !atmospheric vapour pressure 
-      ea = 0.611 * relhumid(quadpnt) * exp(17.27*T_a/(T_a_K - 35.85))
+      ea = 0.611 * meteo4evap(pos)%relhum * exp(17.27*T_a/(T_a_K - 35.85))
       
       select case(atm_emis_method) 
 		case("BRUT")
-			eps_a = emisivity_const*(ea/T2kelv(T_a))**(1.0_rkind/7.0_rkind)
+			!> Brutsaert (1975): ea in hPa (= 10*kPa), C_e = 1.24 for clear sky
+			eps_a = emisivity_const*(10*ea/T2kelv(T_a))**(1.0_rkind/7.0_rkind)
 		case("IDSO")
 			eps_a =  0.7 + 5.95e-5 * ea *exp (1500/T2kelv(T_a))
 		case default
@@ -324,7 +325,7 @@ module evapbc4heat
           H = Hterm(quadpnt_loc)
           E = Eterm(quadpnt_loc, layer)
           LE = latentheat(quadpnt_loc)*E*dens_liquid(quadpnt_loc)
-          G = R - H - LE
+          G = R - H + LE
           ebalance_vals(bc_nds,1) = R
           ebalance_vals(bc_nds,2) = H
           ebalance_vals(bc_nds,3) = LE
