@@ -55,8 +55,18 @@ program main
   real ::  stop_time
   real(kind=rkind) :: r, t
   integer :: fileid, i, j, ierrtime
-  
-  call system("rm -rf out/*")
+  logical :: have_conf, help_only
+  character(len=16) :: arg1
+
+  ! clear old results only in a model directory (drutes.conf/global.conf present) and not for "drutes -h";
+  ! before get_cmd_options, which may already open out/screen.log
+  inquire(file="drutes.conf/global.conf", exist=have_conf)
+  help_only = .false.
+  if (command_argument_count() > 0) then
+    call get_command_argument(1, arg1)
+    help_only = (trim(arg1) == "-h")
+  end if
+  if (have_conf .and. .not. help_only) call system("rm -rf out/*")
   
   
   

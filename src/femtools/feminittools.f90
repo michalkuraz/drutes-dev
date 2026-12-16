@@ -395,9 +395,10 @@ module feminittools
               gauss_points%weight(2) = 0.066197076394253_rkind
               gauss_points%weight(3) = 0.066197076394253_rkind
               gauss_points%weight(4) = 0.066197076394253_rkind
-              gauss_points%weight(5) = 0.066197076394253_rkind
-              gauss_points%weight(6) = 0.066197076394253_rkind
-              gauss_points%weight(7) = 0.066197076394253_rkind
+              ! Dunavant degree 5: the points (0.797.., 0.101..) have their own weight 0.125939180544827/2
+              gauss_points%weight(5) = 0.0629695902724135_rkind
+              gauss_points%weight(6) = 0.0629695902724135_rkind
+              gauss_points%weight(7) = 0.0629695902724135_rkind
 
             case(80)
                   print *, "integration method", integ_method,   "for 2D not allowed, define one the following values"
@@ -490,7 +491,8 @@ module feminittools
               gauss_points%point(7,:) = (/0.636502499121399_rkind, 0.310352451033785_rkind/)
               gauss_points%point(8,:) = (/0.310352451033785_rkind, 0.053145049844816_rkind/)
               gauss_points%point(9,:) = (/0.636502499121399_rkind, 0.053145049844816_rkind/)
-              gauss_points%point(10,:) = (/0.636502499121399_rkind, 0.053145049844816_rkind/)
+              ! Dunavant degree 6: the six permutations of (0.6365.., 0.3104.., 0.0531..)
+              gauss_points%point(10,:) = (/0.053145049844816_rkind, 0.636502499121399_rkind/)
               gauss_points%point(11,:) = (/0.310352451033785_rkind, 0.636502499121399_rkind/)
               gauss_points%point(12,:) = (/0.053145049844816_rkind, 0.310352451033785_rkind/)
 

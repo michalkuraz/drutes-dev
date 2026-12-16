@@ -124,7 +124,16 @@ endif
 
 MODEL_objs := $(RE_obj) $(BOUSSINESQ_obj) $(ADE_obj) $(REDUAL_obj) $(HEAT_obj) $(FROZEN_obj) $(KINWAVE_obj) $(REevap_obj)  $(NETCDF_obj)
 
-ALL_objs := $(CORE_obj) $(TOOLS_obj) $(POINTERMAN_obj) $(MATHTOOLS_obj) $(FEMTOOLS_obj) $(DECOMPO_obj)  $(PMAoo_obj) $(MODEL_objs) 
+ALL_objs := $(CORE_obj) $(TOOLS_obj) $(POINTERMAN_obj) $(MATHTOOLS_obj) $(FEMTOOLS_obj) $(DECOMPO_obj)  $(PMAoo_obj) $(MODEL_objs)
+
+# module dependencies from the use statements (tools/f90deps.sh), so that parallel builds (make -j) and
+# rebuilds after an interface change compile the modules in the right order
+F90DEPS := $(BUILD)/f90deps.mk
+F90SRCS := $(shell find src -name '*.f90')
+$(F90DEPS): tools/f90deps.sh Makefile $(F90SRCS) | $(BUILD)
+	@sh tools/f90deps.sh $(OBJDIR) $(OBJDIR)/main.o $(ALL_objs) > $@
+-include $(F90DEPS)
+ 
 #-----------------------------------------------------------------
 
 #-------begin CORE_obj--------------------------------
@@ -193,7 +202,7 @@ $(OBJDIR)/mtx.o: $(OBJDIR)/typy.o $(OBJDIR)/pmatools.o src/pma++/mtx.f90 | $(BUI
 $(OBJDIR)/mtx_int.o: $(OBJDIR)/typy.o $(OBJDIR)/pmatools.o src/pma++/mtx_int.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/mtx_int.f90 -o $@
 
-$(OBJDIR)/mtxiotools.o: $(OBJDIR)/typy.o src/pma++/mtxiotools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/mtxiotools.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o $(OBJDIR)/pmatools.o src/pma++/mtxiotools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/mtxiotools.f90 -o $@
 
 $(OBJDIR)/fullmatrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/fullmatrix.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -530,7 +539,7 @@ clean:
 	rm -rf ./build
 	
 git:
-	cat /etc/hostname > sync.stamp && date >> sync.stamp & rm -rf *.o *.mod bin/* && git commit -a
+	hostname > sync.stamp && date >> sync.stamp && rm -rf *.o *.mod bin/* && git commit -a
 
 push: 
 	git push

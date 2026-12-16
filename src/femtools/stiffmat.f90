@@ -309,8 +309,9 @@ module stiffmat
             do l=1, ubound(gauss_points%weight,1)
 
               quadpnt%order = l	  
+              ! load int_el f*phi_i: weight the source by the basis function of node i
               suma = suma - pde(iproc)%pde_fnc(iproc)%zerord(pde(iproc), layer=elements%material(el_id), quadpnt=quadpnt)* &
-              gauss_points%weight(l)
+              base_fnc(i,l)*gauss_points%weight(l)
 
             end do
       
@@ -348,7 +349,7 @@ module stiffmat
               source = pde(iproc)%pde_fnc(iproc)%zerord(pde(iproc), layer, quadpnt=quadpnt)
               call pde(iproc)%pde_fnc(iproc)%convection(pde(iproc), layer, quadpnt, &
                       vector_out=conv(1:top))
-              suma = suma + (hp + dt*source) *(base_fnc(1,l)+dot_product(dt*conv(1:top), v(1:top,1)))* &
+              suma = suma + (hp + dt*source) *(base_fnc(i,l)+dot_product(dt*conv(1:top), v(1:top,1)))* &
                     gauss_points%weight(l)  
 
             end do

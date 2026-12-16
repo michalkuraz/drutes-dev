@@ -14,6 +14,8 @@ module ncbalance
   real(kind=rkind), dimension(:), allocatable :: source_amount
   logical, dimension(:), allocatable :: seen
   real(kind=rkind), public :: balance_error = 0, balance_mass = 0, balance_free_residual = 0
+  !> signed sum of the free-node residuals of the step (inexact linear solve); step_error equals it up to round-off
+  real(kind=rkind), public :: balance_free_residual_sum = 0
   real(kind=rkind) :: initial_mass = 0, cum_in = 0, cum_out = 0, cum_source = 0
   real(kind=rkind) :: cum_deposited = 0
   integer(kind=ikind) :: output_unit = 0
@@ -38,6 +40,7 @@ contains
     balance_error = 0
     balance_mass = 0
     balance_free_residual = 0
+    balance_free_residual_sum = 0
 
     if (allocated(seen)) then
 
@@ -97,7 +100,8 @@ contains
     real(kind=rkind) :: negative
     real(kind=rkind) :: scale
     real(kind=rkind) :: flux
-    real(kind=rkind), dimension(:), allocatable :: reaction
+    real(kind=rkind), dimension(:), allocatable :: reaction, openout
+    real(kind=rkind), dimension(3) :: opennd
     integer(kind=ikind) :: el, j, node, k
     integer(kind=ikind) :: ierr
 
@@ -125,8 +129,9 @@ contains
 
     end if
 
-    allocate (reaction(nodes%kolik))
+    allocate (reaction(nodes%kolik), openout(nodes%kolik))
     reaction = 0
+    openout = 0
     balance_mass = 0
     oldmass = 0
     deposited = 0
@@ -135,6 +140,7 @@ contains
     net = 0
     negative = 0
     balance_free_residual = 0
+    balance_free_residual_sum = 0
 
     do el = 1, elements%kolik
 
@@ -173,7 +179,9 @@ contains
       negative = negative + dot_product(new_weights(:, el), max(-c, 0.0_rkind))
       oldmass = oldmass + old_inventory(el)
       source = source + source_amount(el)
-      net = net - sum(matmul(boundary(:, :, el), c)) ! outward amount over this step
+      opennd = matmul(boundary(:, :, el), c)
+      net = net - sum(opennd) ! outward amount over this step
+      openout(elements%data(el, :)) = openout(elements%data(el, :)) - opennd
       residual = matmul(matrices(:, :, el), c) - rhs(:, el)
 
       do j = 1, 3
@@ -193,6 +201,7 @@ contains
       if (pde_loc%permut(node) > 0) then
 
         balance_free_residual = max(balance_free_residual, abs(reaction(node)))
+        balance_free_residual_sum = balance_free_residual_sum + reaction(node)
 
       else
 
@@ -204,6 +213,8 @@ contains
       end if
 
     end do
+
+    call store_boundary_fluxes(pde_loc, reaction, openout, dt)
 
     if (.not. started) then
 
@@ -223,6 +234,8 @@ contains
         write (output_unit, '(a)', advance='no') ',step_deposited,cumulative_deposited'
 
       end if
+      ! last column, so that the positions of the columns above stay unchanged
+      write (output_unit, '(a)', advance='no') ',free_residual_sum'
       write (output_unit, '()')
       started = .true.
 
@@ -243,10 +256,66 @@ contains
       write (output_unit, '(2(",",es24.16))', advance='no') deposited, cum_deposited
 
     end if
+    write (output_unit, '(",",es24.16)', advance='no') balance_free_residual_sum
     write (output_unit, '()')
     flush (output_unit)
     seen = .false.
 
   end subroutine
+
+  !> Boundary fluxes for the global boundary flux output (postpro::write_bcfluxes): the outward amount of each
+  !! node over the step (Dirichlet reaction + open-edge outflow) divided by dt, summed per node boundary ID.
+  !! Sign as in the .flux files: negative = inflow. Amounts at nodes without a boundary ID (open edges outside
+  !! the port IDs) are reported once per run in the log, they stay in the inventory audit.
+  subroutine store_boundary_fluxes(pde_loc, reaction, openout, dt)
+
+    use pde_objs, only: pde_str
+    use globals, only: nodes, bcfluxes, bcid_flux, solve_bcfluxes
+    use core_tools, only: write_log
+    class(pde_str), intent(in) :: pde_loc
+    real(kind=rkind), dimension(:), intent(in) :: reaction, openout
+    real(kind=rkind), intent(in) :: dt
+    integer(kind=ikind) :: node, id, lo, hi
+    real(kind=rkind) :: amount, unassigned
+    logical, save :: warned = .false.
+    character(len=256) :: msg
+
+    if (.not. solve_bcfluxes) return
+    if (.not. allocated(bcfluxes)) return
+
+    lo = lbound(bcfluxes, 1)
+    hi = ubound(bcfluxes, 1)
+
+    if (allocated(bcid_flux)) then
+      if (lbound(bcid_flux, 1) /= lo .or. ubound(bcid_flux, 1) /= hi) deallocate (bcid_flux)
+    end if
+    if (.not. allocated(bcid_flux)) allocate (bcid_flux(lo:hi, 1))
+
+    bcid_flux = 0
+    unassigned = 0
+
+    do node = 1, nodes%kolik
+
+      amount = openout(node)
+      if (pde_loc%permut(node) <= 0) amount = amount + reaction(node)
+      if (amount == 0) cycle
+
+      id = nodes%edge(node)
+      if (id >= lo .and. id <= hi) then
+        bcid_flux(id, 1) = bcid_flux(id, 1) + amount/dt
+      else
+        unassigned = unassigned + amount/dt
+      end if
+
+    end do
+
+    if (unassigned /= 0 .and. .not. warned) then
+      write (msg, '(a,es12.4,a)') 'ADEnc boundary fluxes: open edges without a boundary ID carry flux (first step', &
+        unassigned, ' amount/s); not in the *.flux files, included in cumulative_out of adenc_mass_balance.csv'
+      call write_log(trim(msg))
+      warned = .true.
+    end if
+
+  end subroutine store_boundary_fluxes
 
 end module

@@ -184,9 +184,85 @@ contains
     !> return value
     real(kind=rkind)                :: val
 
-    val = pde(1)%getval(quadpnt)*ADEls_tder_coef(pde_loc, layer, quadpnt, x)
+    if (quadpnt%type_pnt == 'ndpt') then
+
+      ! nodal inventory density: c_j times the basis-weighted mean depth of node j, so that the P1
+      ! interpolant of the output integrates to the audited inventory sum_j (int H phi_j) c_j
+      val = pde(1)%getval(quadpnt)*nodal_storage(pde_loc, quadpnt)
+
+    else
+
+      val = pde(1)%getval(quadpnt)*ADEls_tder_coef(pde_loc, layer, quadpnt, x)
+
+    end if
 
   end function ADEls_mass
+
+  !> Basis-weighted mean storage depth of a node over the active elements,
+  !! H_j = int H phi_j / int phi_j, with H at the Gauss points as in the assembly and the inventory audit
+  !! (LSdepth_old = depth of the last accepted step when the conservative storage is active).
+  !! Nodes without an active element get 0 (no inventory). Recomputed when the time changes.
+  function nodal_storage(pde_loc, quadpnt) result(val)
+
+    use typy
+    use globals, only: nodes, elements, gauss_points, base_fnc, time
+    use global_objs
+    use pde_objs
+    use ncglobvars, only: ncfluxdata, LSdepth_old, LSstep_active
+
+    class(pde_str), intent(in) :: pde_loc
+    type(integpnt_str), intent(in) :: quadpnt
+    real(kind=rkind) :: val
+
+    real(kind=rkind), dimension(:), allocatable, save :: hnode, wnode
+    real(kind=rkind), save :: htime = -huge(1.0_rkind)
+    integer(kind=ikind), save :: hcolumn = -1
+    type(integpnt_str) :: point
+    real(kind=rkind) :: w, h
+    integer(kind=ikind) :: el, g
+    logical :: stored
+
+    if (.not. allocated(hnode) .or. time /= htime .or. quadpnt%column /= hcolumn) then
+
+      if (.not. allocated(hnode)) allocate (hnode(nodes%kolik), wnode(nodes%kolik))
+      hnode = 0
+      wnode = 0
+      stored = allocated(LSdepth_old) .and. .not. LSstep_active
+      point%type_pnt = 'gqnd'
+      point%column = quadpnt%column
+
+      do el = 1, elements%kolik
+
+        if (.not. ncfluxdata%activeel(el)) cycle
+        point%element = el
+
+        do g = 1, size(gauss_points%weight)
+
+          w = elements%areas(el)*gauss_points%weight(g)/gauss_points%area
+          if (stored) then
+            h = LSdepth_old(g, el)
+          else
+            point%order = g
+            h = ADEls_tder_coef(pde_loc, elements%material(el), point)
+          end if
+          hnode(elements%data(el, :)) = hnode(elements%data(el, :)) + w*h*base_fnc(:, g)
+          wnode(elements%data(el, :)) = wnode(elements%data(el, :)) + w*base_fnc(:, g)
+
+        end do
+
+      end do
+
+      where (wnode > 0)
+        hnode = hnode/wnode
+      end where
+      htime = time
+      hcolumn = quadpnt%column
+
+    end if
+
+    val = hnode(quadpnt%order)
+
+  end function nodal_storage
 
   subroutine ADEls_icond(pde_loc)
 

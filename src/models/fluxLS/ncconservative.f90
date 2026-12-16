@@ -14,7 +14,7 @@ contains
 
   subroutine read_adenc_conservative(audit_enabled)
 
-    use globals, only: drutes_config
+    use globals, only: drutes_config, solve_bcfluxes
     use ncconfig, only: open_transport_config
     use core_tools, only: write_log
     use ncbalance, only: balance_reset
@@ -52,6 +52,10 @@ contains
       end if
 
     end if
+
+    ! Boundary flux output (global.conf) for ADEnc comes from the discrete reactions of the inventory audit
+    ! (ncbalance::balance_finish); the audit only records the assembled local equations, the solution is unchanged.
+    if (solve_bcfluxes) LSbalance = .true.
 
     if (.not. (LSconservative .or. LSbalance)) then
 
