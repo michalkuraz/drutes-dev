@@ -297,7 +297,7 @@ contains
     end if
 
     point%element = el_id
-    point%type_pnt = 'gqnd'
+    point%type_pnt = gqnd
     point%column = 2
     supg_factor = 0
 
@@ -307,7 +307,7 @@ contains
 
     if (use_shock) then
       nodepoint = point
-      nodepoint%type_pnt = 'ndpt'
+      nodepoint%type_pnt = ndpt
       do j = 1, n
         nodepoint%order = elements%data(el_id, j)
         current(j) = pde_loc%getval(nodepoint)

@@ -102,15 +102,15 @@ module debug_tools
       
       write(unit=filloc, fmt=*) "type:", quadpnt%type_pnt
       
-      if (quadpnt%type_pnt == "ndpt" .or. quadpnt%type_pnt == "obpt") then
+      if (quadpnt%type_pnt == ndpt .or. quadpnt%type_pnt == obpt) then
         write(unit=filloc, fmt=*) "order of point:", quadpnt%order
       end if
       
-      if (quadpnt%type_pnt == "gqnd") then
+      if (quadpnt%type_pnt == gqnd) then
         write(unit=filloc, fmt=*) "order of element:", quadpnt%element
       end if
       
-      if (quadpnt%type_pnt == "xypt") then
+      if (quadpnt%type_pnt == xypt) then
         write(unit=filloc, fmt=*) "coordinates:", quadpnt%xy
       end if
       

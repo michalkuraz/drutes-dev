@@ -969,7 +969,7 @@ module freeze_fnc
 
 
       if (present(value)) then
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%column = 2 ! otherwise column is random integer number
         quadpnt%order = elements%data(el_id,node_order)
         quadpnt%preproc=.true.
@@ -1082,7 +1082,7 @@ module freeze_fnc
       call getcoor(quadpnt, xyz(1:D))
 
       if (present(value)) then
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%column = 2 ! otherwise column is random integer number
         quadpnt%order = elements%data(el_id,node_order)
         quadpnt%preproc=.true.
@@ -1199,7 +1199,7 @@ module freeze_fnc
             end if
           end do
         else
-          quadpnt%type_pnt = "ndpt"
+          quadpnt%type_pnt = ndpt
           quadpnt%column = 2 ! otherwise column is random integer number
           quadpnt%order = elements%data(el_id,node_order)
           quadpnt%preproc=.true.
@@ -1272,7 +1272,7 @@ module freeze_fnc
             end if
           end do
         else
-          quadpnt%type_pnt = "ndpt"
+          quadpnt%type_pnt = ndpt
           quadpnt%column = 2 ! otherwise column is random integer number
           quadpnt%order = elements%data(el_id,node_order)
           if(time > 0_rkind) then

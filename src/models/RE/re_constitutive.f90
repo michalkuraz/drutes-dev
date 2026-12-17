@@ -1098,7 +1098,7 @@ module RE_constitutive
         allocate(pts(drutes_config%dimen+1, ubound(elements%data,2)))
       end if
       
-      quadpnt_loc%type_pnt = "ndpt"
+      quadpnt_loc%type_pnt = ndpt
       quadpnt_loc%element = quadpnt%element
       quadpnt_loc%column = 2
       D = drutes_config%dimen
@@ -1858,7 +1858,7 @@ module RE_constitutive
         real(kind=rkind) :: low, high, hprev, h
         type(integpnt_str) :: quadpnt
 	
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
                
 
         do i=1, ubound(pde_loc%solution,1)
@@ -2053,7 +2053,7 @@ module RE_constitutive
           i = pde_loc%permut(elements%data(el_id, node_order))
           
           quadpnt_loc%column = 2
-          quadpnt_loc%type_pnt = "ndpt"
+          quadpnt_loc%type_pnt = ndpt
           quadpnt_loc%order = elements%data(el_id, node_order)
 
           call pde_loc%pde_fnc(pde_loc%order)%dispersion(pde_loc, elements%material(el_id), quadpnt_loc, & 

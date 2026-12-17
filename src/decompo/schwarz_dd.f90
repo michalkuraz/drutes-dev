@@ -568,7 +568,7 @@ module schwarz_dd
 
                         if (.not. elsolved(el)) then
 
-                          quadpnt%type_pnt = "ndpt"
+                          quadpnt%type_pnt = ndpt
                           quadpnt%column = 1			  
 
                           do k = 1, ubound(elements%data,2)			      

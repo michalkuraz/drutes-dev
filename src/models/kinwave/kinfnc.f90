@@ -93,9 +93,9 @@ module kinfnc
       
       
       select case(quadpnt%type_pnt)
-        case("gqnd", "obpt", "xypt")
+        case(gqnd, obpt, xypt)
           el = quadpnt%element
-        case("ndpt")
+        case(ndpt)
           el = nodes%element(quadpnt%order)%data(1)
       end select
       
@@ -181,9 +181,9 @@ module kinfnc
       
       
       select case(quadpnt%type_pnt)
-        case("gqnd", "obpt", "xypt")
+        case(gqnd, obpt, xypt)
           el = quadpnt%element
-        case("ndpt")
+        case(ndpt)
           el = nodes%element(quadpnt%order)%data(1)
       end select
       
@@ -273,7 +273,7 @@ module kinfnc
       if (backwater) then
         if (.not. allocated(ndvals)) allocate(ndvals(ubound(elements%data,2)))
         
-        quadpnt_loc%type_pnt = "ndpt"
+        quadpnt_loc%type_pnt = ndpt
         quadpnt_loc%column = 3
         
         do i=1, ubound(ndvals,1)
@@ -379,7 +379,7 @@ module kinfnc
       if (backwater) then
         if (.not. allocated(ndvals)) allocate(ndvals(ubound(elements%data,2)))
         
-        quadpnt_loc%type_pnt = "ndpt"
+        quadpnt_loc%type_pnt = ndpt
         quadpnt_loc%column = 3
         
         do i=1, ubound(ndvals,1)

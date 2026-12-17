@@ -182,7 +182,7 @@ module re_total
       
       edge_id = nodes%edge(elements%data(el_id, node_order))
 
-      quadpnt%type_pnt = "ndpt"
+      quadpnt%type_pnt = ndpt
       quadpnt%order = elements%data(el_id, node_order)
       D = drutes_config%dimen
       call getcoor(quadpnt, xyz(1:D))
@@ -291,7 +291,7 @@ module re_total
       edge_id = nodes%edge(elements%data(el_id, node_order))
       
 
-      quadpnt%type_pnt = "ndpt"
+      quadpnt%type_pnt = ndpt
       quadpnt%order = elements%data(el_id, node_order)
       D = drutes_config%dimen
       call getcoor(quadpnt, xyz(1:D))
@@ -386,7 +386,7 @@ module re_total
       seeping = .false.
 
       if (allocated(pde_common%xvect)) then
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = nd
         quadpnt%column = 1
         ! with preproc the total-head getval returns the pressure head h = H - elevation
@@ -550,7 +550,7 @@ module re_total
         end if
 	
 	
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = elements%data(el_id,node_order)
         quadpnt%column = 3
         layer = elements%material(el_id)
@@ -614,7 +614,7 @@ module re_total
       if (present(value) .and. turned_on) then
         quadpnt%preproc = .true.
         quadpnt%column = 1
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = elements%data(el_id,node_order)
         h = pde_loc%getval(quadpnt)
 
@@ -651,7 +651,7 @@ module re_total
         end if
 	
 	
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = elements%data(el_id,node_order)
         quadpnt%column = 3
         layer = elements%material(el_id)
@@ -689,7 +689,7 @@ module re_total
       integer(kind=ikind) :: layer, D
 
       if (present(value)) then
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%column = 2
         quadpnt%order = elements%data(el_id, node_order)
         layer = elements%material(el_id)

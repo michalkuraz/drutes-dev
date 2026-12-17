@@ -574,7 +574,7 @@ module re_reader
       real(kind=rkind) :: hinit = -1e-3, logstep, Kr
       
       logstep = 0.05
-      quadpnt%type_pnt="numb"
+      quadpnt%type_pnt=numb
       do i=1, 200
         hinit = -10**(log10(-hinit) + logstep)
         quadpnt%this_is_the_value = hinit

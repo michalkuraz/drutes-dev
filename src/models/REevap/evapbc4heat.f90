@@ -193,7 +193,7 @@ module evapbc4heat
 !      rs = rl/LAI_active
       
       pos = getmeteopos()
-      quad4atm%type_pnt = "numb"
+      quad4atm%type_pnt = numb
       quad4atm%this_is_the_value = meteo4evap(pos)%T_air
       
       E = (dens_satvap(quad4atm)*meteo4evap(pos)%relhum - dens_satvap(quadpnt)*relhumid(quadpnt)) / & 
@@ -318,7 +318,7 @@ module evapbc4heat
           end if
           
           quadpnt_loc%column = 2
-          quadpnt_loc%type_pnt = "ndpt"
+          quadpnt_loc%type_pnt = ndpt
           quadpnt_loc%order = elements%data(el_id, node_order)
           layer = elements%material(el_id)
           R = Rnterm(quadpnt_loc, layer)
@@ -388,7 +388,7 @@ module evapbc4heat
       
       if (present(value)) then
         quadpnt_loc%column = 2
-        quadpnt_loc%type_pnt = "ndpt"
+        quadpnt_loc%type_pnt = ndpt
         quadpnt_loc%order = elements%data(el_id, node_order)
                   
         call get_normals(el_id, bcpts, nvectin) 

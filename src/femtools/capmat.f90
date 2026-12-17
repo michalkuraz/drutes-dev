@@ -84,7 +84,7 @@ module capmat
       limits = ubound(cap_mat,1)/ubound(pde,1)
       quadpnt%column = 2
       quadpnt%element = el_id
-      quadpnt%type_pnt = "gqnd"
+      quadpnt%type_pnt = gqnd
       
       if (present(domain_id)) then
         quadpnt%ddlocal = .true.
@@ -173,7 +173,7 @@ module capmat
       limits = ubound(cap_mat,1)/ubound(pde,1)     
       quadpnt%column = 2
       quadpnt%element = el_id
-      quadpnt%type_pnt = "gqnd"
+      quadpnt%type_pnt = gqnd
       
       
       if (present(domain_id)) then

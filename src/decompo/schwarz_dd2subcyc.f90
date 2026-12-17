@@ -572,7 +572,7 @@ module schwarz_dd2subcyc
 
                         if (.not. elsolved(el)) then
 
-                          quadpnt%type_pnt = "ndpt"
+                          quadpnt%type_pnt = ndpt
                           quadpnt%column = 1
                           quadpnt%ddlocal=.true.
                           coarseel = ddinfo%elincoarse(el)
@@ -630,7 +630,7 @@ module schwarz_dd2subcyc
                                
                           quadpnt%element = el
 			  quadpnt%column = 2
-			  quadpnt%type_pnt = "gqnd"
+			  quadpnt%type_pnt = gqnd
 			  
 			  quadpnt%ddlocal = .true.			  
 			

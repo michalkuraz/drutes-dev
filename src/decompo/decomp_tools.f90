@@ -48,7 +48,7 @@ module decomp_tools
       
       type(subdomain_str), intent(in out) :: subdom
       logical, intent(in), optional :: debugme
-      integer(kind=ikind) :: i, nd, domain_id, ndloc, ndpt
+      integer(kind=ikind) :: i, nd, domain_id, ndloc
             
       real(kind=rkind), dimension(:), allocatable :: Arow
       logical, dimension(:), allocatable, save :: coltrue

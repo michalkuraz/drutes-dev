@@ -271,7 +271,7 @@ module postpro
         end if
         
 
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         
         if (time > epsilon(time) ) then
           quadpnt%column = 3
@@ -361,7 +361,7 @@ module postpro
 !      integer, dimension(:), allocatable, save :: volumeunits
       real(kind=rkind) :: tmp
 
-      quadpnt%type_pnt = "obpt"
+      quadpnt%type_pnt = obpt
       quadpnt%column=3
       D = drutes_config%dimen
       
@@ -442,7 +442,7 @@ module postpro
 !      end if  
       
 !      volume(1) = 0
-!      quadpnt%type_pnt = "ndpt"
+!      quadpnt%type_pnt = ndpt
       
 !      do i=1, elements%kolik
 !        tmp = 0
@@ -484,7 +484,7 @@ module postpro
       
       D = drutes_config%dimen
       
-      quadpnt%type_pnt="xypt"
+      quadpnt%type_pnt=xypt
 
       quadpnt%column=2
       
@@ -566,7 +566,7 @@ module postpro
       
       D = drutes_config%dimen
       
-      quadpnt%type_pnt="ndpt"
+      quadpnt%type_pnt=ndpt
 
       quadpnt%column=2
       
@@ -976,7 +976,7 @@ module postpro
       
         qpntloc%element = i
         qpntloc%column = 3
-        qpntloc%type_pnt = "gqnd"
+        qpntloc%type_pnt = gqnd
         qpntloc%preproc=.true.
         do ii=1, ubound(pde(proc)%mass,1)
           tmp = 0
@@ -1105,7 +1105,7 @@ module postpro
       D = drutes_config%dimen
       
       do i=1, nodes%kolik
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = i
         quadpnt%preproc=.true.
         write(unit=ids(1), fmt=*) i, csv,  nodes%data(i,:), csv,  pde(proc)%getval(quadpnt) 
@@ -1115,7 +1115,7 @@ module postpro
       do i=1, elements%kolik
         avgval=0
         do ii=1, ubound(elements%data,2)
-          quadpnt%type_pnt = "ndpt"
+          quadpnt%type_pnt = ndpt
           quadpnt%preproc = .true.
           quadpnt%order = elements%data(i,ii)
           avgval = avgval + pde(proc)%getval(quadpnt) 
@@ -1133,7 +1133,7 @@ module postpro
 
         quadpnt%element = i
         quadpnt%column = 3
-        quadpnt%type_pnt = "gqnd"
+        quadpnt%type_pnt = gqnd
         quadpnt%preproc=.true. 
         
         layer = elements%material(i)

@@ -2,6 +2,7 @@ module lsconstitutive
 
   use ncboundary, only: active_node_element
   use nchydroflow, only: hydro_value
+  use globals
 
 contains
 
@@ -44,7 +45,7 @@ contains
   function hydraulic_element(point) result(el)
 
     use typy, only: ikind
-    use global_objs, only: integpnt_str
+    use global_objs
     type(integpnt_str), intent(in), optional :: point
     integer(kind=ikind) :: el
 
@@ -52,11 +53,11 @@ contains
 
     select case (point%type_pnt)
 
-    case ('gqnd', 'obpt')
+    case (gqnd, obpt)
 
       el = point%element
 
-    case ('ndpt')
+    case (ndpt)
 
       el = active_node_element(point%order)
 
@@ -115,7 +116,7 @@ contains
     real(kind=rkind) :: val
     integer(kind=ikind) :: el
 
-    if (quadpnt%type_pnt == 'ndpt') then
+    if (quadpnt%type_pnt == ndpt) then
 
       el = active_node_element(quadpnt%order)
 
@@ -184,7 +185,7 @@ contains
     !> return value
     real(kind=rkind)                :: val
 
-    if (quadpnt%type_pnt == 'ndpt') then
+    if (quadpnt%type_pnt == ndpt) then
 
       ! nodal inventory density: c_j times the basis-weighted mean depth of node j, so that the P1
       ! interpolant of the output integrates to the audited inventory sum_j (int H phi_j) c_j
@@ -228,7 +229,7 @@ contains
       hnode = 0
       wnode = 0
       stored = allocated(LSdepth_old) .and. .not. LSstep_active
-      point%type_pnt = 'gqnd'
+      point%type_pnt = gqnd
       point%column = quadpnt%column
 
       do el = 1, elements%kolik

@@ -782,7 +782,7 @@ module evap_RE_constitutive
       quadpnt%preproc = .true.
 
       
-!      if (quadpnt%type_pnt=="obpt") then
+!      if (quadpnt%type_pnt==obpt) then
 !        print *, gradH
 !        call wait()
 !      end if

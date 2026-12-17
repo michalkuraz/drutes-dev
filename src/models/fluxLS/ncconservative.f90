@@ -4,6 +4,7 @@ module ncconservative
 
   use typy
   use ncglobvars
+  use globals
   implicit none
   private
   public :: read_adenc_conservative, conservative_begin, conservative_end, conservative_element
@@ -287,7 +288,7 @@ contains
                 LSdepth_new(size(gauss_points%weight), elements%kolik))
       LSdepth_old = 1
       LSdepth_new = 1
-      point%type_pnt = 'gqnd'
+      point%type_pnt = gqnd
       point%column = 1
       LSclock_override = .true.
       LSoverride_time = LSstate_time
@@ -394,7 +395,7 @@ contains
     source = -sum(bside - matmul(newcap, elnode_prev))
     call hydro_sources(int(el), water, lateral_load)
     source = source + dt*elements%areas(el)*lateral_load
-    point%type_pnt = 'gqnd'
+    point%type_pnt = gqnd
     point%element = el
     point%column = 2
 

@@ -65,7 +65,7 @@ module geom_tools
     
     select case(quadpnt%type_pnt)
 
-      case("obpt")
+      case(obpt)
 
         if (observation_array(quadpnt%order)%boundary) then
 
@@ -77,7 +77,7 @@ module geom_tools
 
         end if
 
-      case("ndpt")
+      case(ndpt)
 
         if (nodes%boundary(quadpnt%order)) then
 
@@ -111,12 +111,12 @@ module geom_tools
     
     select case(quadpnt%type_pnt)
 
-      case("ndpt")
+      case(ndpt)
 
         el = nodes%element(quadpnt%order)%data(1)
         layer=elements%material(el)
 
-      case("obpt", "gqnd","xypt", "numb")
+      case(obpt, gqnd,xypt, numb)
 
         el = quadpnt%element
 
@@ -160,7 +160,7 @@ module geom_tools
     
     select case(quadpnt%type_pnt)
 
-      case("gqnd")
+      case(gqnd)
 
         el = quadpnt%element
         array(1:D) = 0
@@ -168,15 +168,15 @@ module geom_tools
           array(1:D) = array(1:D) + base_fnc(i, quadpnt%order)*nodes%data(elements%data(el,i),1:D)
         end do
 
-      case("obpt")
+      case(obpt)
 
         array = observation_array(quadpnt%order)%xyz
 
-      case("xypt")
+      case(xypt)
 
         array = quadpnt%xy
 
-      case("ndpt")
+      case(ndpt)
 
         array = nodes%data(quadpnt%order,:)
 

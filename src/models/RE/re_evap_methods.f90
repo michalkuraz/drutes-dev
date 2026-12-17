@@ -55,7 +55,7 @@ module re_evap_methods
   
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%order = elements%data(el_id,node_order)
         quadpnt%column = 2
         

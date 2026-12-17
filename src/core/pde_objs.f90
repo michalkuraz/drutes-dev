@@ -594,11 +594,11 @@ module pde_objs
       
       select case(quadpnt%type_pnt)
 
-        case("gqnd", "obpt", "xypt")
+        case(gqnd, obpt, xypt)
 
           top = 1
 
-        case("ndpt")
+        case(ndpt)
 
           !in case of ndpt the gradient is assumed as an average value of gradients at neighbourhood points
           top = nodes%element(quadpnt%order)%pos
@@ -627,11 +627,11 @@ module pde_objs
 
         select case(quadpnt%type_pnt)
 
-          case("gqnd")
+          case(gqnd)
 
             el = quadpnt%element
 
-          case("xypt")
+          case(xypt)
 
             if (quadpnt%element > 0) then
 
@@ -645,11 +645,11 @@ module pde_objs
 
             end if
 
-          case("obpt")
+          case(obpt)
 
             el = observation_array(quadpnt%order)%element
 
-          case("ndpt")
+          case(ndpt)
 
             el = nodes%element(quadpnt%order)%data(i)
 
@@ -658,7 +658,7 @@ module pde_objs
         pts = elements%data(el,:)
       
         quadpntloc(:) = quadpnt
-        quadpntloc(:)%type_pnt = "ndpt"
+        quadpntloc(:)%type_pnt = ndpt
 
         ! the P1 gradient on the element: sum of nodal values times the gradients of the basis functions
         ! (elements%ders, computed in feminittools::feminit), the same for any dimension
@@ -771,7 +771,7 @@ module pde_objs
       
       if (.not. allocated(a)) allocate(a(drutes_config%dimen+1, drutes_config%dimen+1))
       
-       if (quadpnt%type_pnt=="numb") then
+       if (quadpnt%type_pnt==numb) then
 
          val = quadpnt%this_is_the_value
          RETURN
@@ -789,7 +789,7 @@ module pde_objs
       
       select case(quadpnt%type_pnt)
 
-        case("gqnd", "obpt", "xypt")
+        case(gqnd, obpt, xypt)
 
           if (.not. allocated(pts) ) then
 
@@ -802,11 +802,11 @@ module pde_objs
           
           select case(quadpnt%type_pnt)
 
-            case("gqnd")
+            case(gqnd)
 
               el = quadpnt%element
 
-            case("xypt")
+            case(xypt)
 
               if (quadpnt%element > 0) then
 
@@ -820,7 +820,7 @@ module pde_objs
 
               end if
 
-            case("obpt")
+            case(obpt)
 
               el = observation_array(quadpnt%order)%element
 
@@ -896,23 +896,23 @@ module pde_objs
 
           select case(quadpnt%type_pnt)
 
-            case("gqnd")
+            case(gqnd)
 
               ! P1 interpolation with the basis functions precomputed at the Gauss points (any dimension)
               val = sum(ndvals(1:drutes_config%dimen+1)*base_fnc(1:drutes_config%dimen+1, quadpnt%order))
 
-            case("obpt")
+            case(obpt)
 
               val = sum(ndvals(1:drutes_config%dimen+1)*barycentric(el, observation_array(quadpnt%order)%xyz))
 
-            case("xypt")
+            case(xypt)
 
               val = sum(ndvals(1:drutes_config%dimen+1)*barycentric(el, quadpnt%xy))
 
           end select
                   
         
-        case("ndpt")
+        case(ndpt)
 
           i = pde_loc%permut(quadpnt%order)
 

@@ -198,7 +198,7 @@ module Re_dual_bc
       
       if (present(value)) then
 
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%column = 2
         quadpnt%order = elements%data(el_id, node_order)
         layer = elements%material(el_id)
@@ -281,7 +281,7 @@ module Re_dual_bc
           ERROR STOP
         end if
 
-        quadpnt%type_pnt = "ndpt"
+        quadpnt%type_pnt = ndpt
         quadpnt%column = 2
         quadpnt%order = elements%data(el_id,node_order)
         layer = elements%material(el_id)

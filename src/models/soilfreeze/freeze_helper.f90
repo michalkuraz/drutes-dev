@@ -185,7 +185,7 @@ module freeze_helper
       real(kind=rkind) :: thl, thall, thice
       
       
-      if (quadpnt%type_pnt == "ndpt" ) then
+      if (quadpnt%type_pnt == ndpt ) then
         el = nodes%element(quadpnt%order)%data(1)
       else
         el = quadpnt%element
@@ -1201,7 +1201,7 @@ module freeze_helper
               else
                 j = i
               end if
-              quadpnt%type_pnt = "ndpt"
+              quadpnt%type_pnt = ndpt
               quadpnt%column=1
               quadpnt%order = elements%data(el_id,node_order)
               T =  pde_loc%getval(quadpnt)
@@ -1211,7 +1211,7 @@ module freeze_helper
             end if
           end do
         else
-          quadpnt%type_pnt = "ndpt"
+          quadpnt%type_pnt = ndpt
           quadpnt%column=1
           quadpnt%order = elements%data(el_id,node_order)
           T =  pde_loc%getval(quadpnt)
@@ -1258,7 +1258,7 @@ module freeze_helper
               else
                 j = i
               end if
-              quadpnt%type_pnt = "ndpt"
+              quadpnt%type_pnt = ndpt
               quadpnt%column=1
               quadpnt%order = elements%data(el_id,node_order)
               T =  pde_loc%getval(quadpnt)
@@ -1268,7 +1268,7 @@ module freeze_helper
             end if
           end do
         else
-          quadpnt%type_pnt = "ndpt"
+          quadpnt%type_pnt = ndpt
           quadpnt%column=1
           quadpnt%order = elements%data(el_id,node_order)
           T =  pde_loc%getval(quadpnt)

@@ -29,6 +29,12 @@ module globals
 
 logical :: printedk
 
+  !> point types for integpnt_str%type_pnt (integers, so that select case on them is cheap):
+  !! gqnd = Gauss quadrature node, obpt = observation point, ndpt = mesh node,
+  !! numb = return this_is_the_value, xypt = point given by coordinates
+  integer, parameter, public :: gqnd = 1, obpt = 2, ndpt = 3, numb = 4, xypt = 5
+
+
   !> version id variable
   type(version), public :: version_id   
   !> file units ----------------------------------------------------------------------

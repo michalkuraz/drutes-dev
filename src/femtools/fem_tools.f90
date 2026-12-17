@@ -471,7 +471,7 @@ module fem_tools
     
     if (drutes_config%dimen == 1) then
     
-      quadpnt_loc%type_pnt = "ndpt"
+      quadpnt_loc%type_pnt = ndpt
       quadpnt_loc%order = 1
       
       call pde_loc%flux(elements%material(1), quadpnt_loc, vector_out=flux)
@@ -491,7 +491,7 @@ module fem_tools
     else 
     
     
-      quadpnt_loc%type_pnt = "xypt"
+      quadpnt_loc%type_pnt = xypt
       
       
       if (.not. allocated(uzly)) then
@@ -613,7 +613,7 @@ module fem_tools
     integer(kind=ikind) :: i, pt
     
     quadpnt_loc%column=column
-    quadpnt_loc%type_pnt="gqnd"
+    quadpnt_loc%type_pnt=gqnd
     
     mass = 0.0
     do i=1, elements%kolik

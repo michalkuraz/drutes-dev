@@ -126,7 +126,7 @@ module stiffmat
 
       quadpnt%element = el_id
       quadpnt%column = 2
-      quadpnt%type_pnt = "gqnd"
+      quadpnt%type_pnt = gqnd
       
       if (present(domain_id)) then
 
@@ -287,7 +287,7 @@ module stiffmat
       
       quadpnt%element = el_id
       quadpnt%column = 2
-      quadpnt%type_pnt = "gqnd"
+      quadpnt%type_pnt = gqnd
       
       limits = ubound(stiff_mat,1)/ubound(pde,1)
 

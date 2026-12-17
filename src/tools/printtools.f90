@@ -118,9 +118,19 @@ module printtools
       
       tmp1 = min(100.0,time/end_time*100)
       
-      tmp = max(0.0,(end_time-time)/(time/(now-start_time)))
+      ! remaining wall time = remaining simulated time / (simulated time per elapsed second);
+      ! not defined before the first step (time = 0) or with no elapsed time: printed as "unknown"
+      ! (guards against division by zero and int(Inf), which stopped debug builds with SIGFPE)
+      if (time > 0 .and. now - start_time > 0) then
+        tmp = max(0.0, (end_time-time)*(now-start_time)/time)
+        tmp = min(tmp, 1e9)
+      else
+        tmp = -1
+      end if
 
       select case (int(tmp))
+        case (:-1)
+          write(unit=terminal, fmt="(a)") " #time to finish = unknown"
         case (0:60)   
           write(unit=terminal, fmt="(a, F10.2, a)") " #time to finish =", tmp, " s"
         case (61:3600)
