@@ -111,7 +111,10 @@ module femmat
 
           ierr = 1
           success = .false.
-          call write_log("Looks like a poor conditioning...:/")
+          iter_succesfull = .false.
+          call write_log("linear solver failed, time step rejected")
+          ! restart the step from the previous time level, as for a failed Picard iteration
+          call results_eraser()
           EXIT
 
         end if

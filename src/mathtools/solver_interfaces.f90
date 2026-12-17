@@ -182,6 +182,8 @@ module solver_interfaces
       use simplelinalg
       use gmres_solver
       use debug_tools
+      use global4solver
+      use core_tools
        !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
       class(smtx), intent(in out) :: A
@@ -224,10 +226,13 @@ module solver_interfaces
       integer(kind=ikind) :: nrestart, nit, itfin
       real(kind=rkind) :: gmres_reps, gmres_reps_abs, repsfin
       integer(kind=ikind) :: converge, fin
-      
+      real(kind=rkind) :: bnorm, relres
+      !> largest accepted true relative residual ||b - Ax||/||b|| of the row-scaled system
+      real(kind=rkind), parameter :: gmres_fail_relres = 1e-10_rkind
 
-      
-      nrestart = 45 
+
+
+      nrestart = 45
       
       nit = nrestart * 10
       
@@ -243,8 +248,23 @@ module solver_interfaces
       
       call gmres(fin, x, b, nit, reps1, Ax4gmres, dummycond4gmres, nrestart, gmres_reps_abs, 0_ikind, itfin1, repsfin1, &
                   converge)
-    
+
       repsfin1 = sqrt(repsfin1)
+
+      ! The stopping test inside gmres (1e-14 relative AND absolute) is often not reached even for a good
+      ! solution, so the iteration limit alone (converge /= 0) does not mean failure. Decide on the true
+      ! relative residual of the (row-scaled) system instead: above gmres_fail_relres the solution is not
+      ! used and femmat rejects the step (solver_error).
+      if (converge /= 0) then
+        bnorm = norm2(b)
+        relres = norm2(b - spmatrix%mul(x))
+        if (bnorm > 0) relres = relres/bnorm
+        if (relres > gmres_fail_relres) then
+          solver_error = .true.
+          write(unit=terminal, fmt=*) "GMRES not converged, true relative residual:", relres
+          call write_log("GMRES not converged, true relative residual:", real1=relres)
+        end if
+      end if
                   
   !    call diag_precond(a=spmatrix, x=pde_common%xvect(1:fin,3), mode=-1)     
 
