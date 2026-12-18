@@ -43,8 +43,14 @@ module evapglob
   !> specific heat capacity of  air [J/kg K]
   real(kind=rkind), parameter, public :: C_air =  1006
   
-!  !> density of air [kg.m^-3]
-!  real(kind=rkind), parameter, public :: rho_air = 1.29
+  !> lower bound of the wind speed in the aerodynamic resistance [m.s-1]: with calm air
+  !! the logarithmic profile gives an infinite resistance, the transfer is then kept by free convection,
+  !! FAO-56 (Allen et al., 1998) recommends u >= 0.5 m/s
+  real(kind=rkind), parameter, public :: wind_min = 0.5
+  
+  !> density of air [kg.m^-3] (20 dg. C, 101.3 kPa), the volumetric heat capacity of the air rho_air*C_air
+  !! enters the sensible heat flux H = rho_air C_air (T_s - T_air)/r_H
+  real(kind=rkind), parameter, public :: rho_air = 1.2
   
   !> reference level fot the temperature measurement
   real(kind=rkind), public :: zref

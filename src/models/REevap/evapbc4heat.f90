@@ -118,7 +118,7 @@ module evapbc4heat
       use evapglob
       
       real(kind=rkind) :: val
-      real(kind=rkind) :: Ustar
+      real(kind=rkind) :: Ustar, wind
       integer(kind=ikind) :: pos
       ! crop height
       real(kind = rkind) :: h
@@ -132,7 +132,12 @@ module evapbc4heat
       zom = 0.123*h
       zoh = 0.1*zom
       pos = getmeteopos()
-      Ustar = meteo4evap(pos)%wind_speed * karman / log((zref-d)/zom)      
+
+      ! calm air (wind speed 0) would give Ustar = 0 and a division by zero below
+      wind = max(meteo4evap(pos)%wind_speed, wind_min)
+
+      Ustar = wind * karman / log((zref-d)/zom)
+
       val = 1/(karman * Ustar)*log((zref-d)/zoh)
     
     end function resH
@@ -147,12 +152,12 @@ module evapbc4heat
       type(integpnt_str), intent(in) :: quadpnt
       real(kind=rkind) :: H
       
-      real(kind=rkind) :: Ts, Ta, rH, Ustar
-      integer(kind=rkind) :: pos
-      
+      integer(kind=ikind) :: pos
+
+
       pos = getmeteopos()
-      
-      H = C_air  * (pde(heat_ord)%getval(quadpnt) - meteo4evap(pos)%T_air)/ resH()
+
+      H = rho_air * C_air * (pde(heat_ord)%getval(quadpnt) - meteo4evap(pos)%T_air)/ resH()
       
     end function Hterm
     
@@ -254,7 +259,7 @@ module evapbc4heat
 
     !> Surface energy balance terms at a boundary node: vals = R, H, LE, E, G = R - H + LE,
     !! infiltrating rainfall [m.s-1], the surface temperature T_s, the transfer coefficients of the
-    !! sensible heat alpha_H = C_air/r_H and of the longwave emission alpha_LW = 4 eps_s sigma T_s^3
+    !! sensible heat alpha_H = rho_air C_air/r_H and of the longwave emission alpha_LW = 4 eps_s sigma T_s^3
     !! [W.m-2.K-1] and the explicit part of the flux q_0 = R + LE + alpha_LW (T_s - T_air), see ebalance_flux.
     !! The rainfall infiltrates unless the surface is ponded (h >= h_crit_high), the same rule as
     !! evaporation_bcflux.
@@ -308,7 +313,7 @@ module evapbc4heat
 
       T_air = meteo4evap(pos)%T_air
 
-      vals(8) = C_air/resH()
+      vals(8) = rho_air*C_air/resH()
 
       ! emissivity of the surface as in RNterm
       eps_s = min(0.9 + 0.18*vangen(pde(re_ord), layer, quadpnt_loc), 1.0_rkind)
