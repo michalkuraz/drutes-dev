@@ -99,7 +99,7 @@ $(BINDIR)/drutes: $(OBJDIR)/main.o $(ALL_objs) | $(BINDIR)
 CORE_obj := $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o $(OBJDIR)/globals1D.o $(OBJDIR)/globals2D.o  $(OBJDIR)/debug_tools.o $(OBJDIR)/core_tools.o $(OBJDIR)/pde_objs.o $(OBJDIR)/dummy_procs.o $(OBJDIR)/global4solver.o
 POINTERMAN_obj := $(OBJDIR)/manage_pointers.o
 RE_obj := $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_globals.o $(OBJDIR)/re_total.o $(OBJDIR)/re_pointers.o $(OBJDIR)/re_analytical.o $(OBJDIR)/re_evap_methods.o
-MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o
+MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/krylov_precond.o
 TOOLS_obj := $(OBJDIR)/printtools.o $(OBJDIR)/simegen.o $(OBJDIR)/read_inputs.o $(OBJDIR)/drutes_init.o $(OBJDIR)/geom_tools.o $(OBJDIR)/postpro.o $(OBJDIR)/readtools.o $(OBJDIR)/objfnc.o $(OBJDIR)/datetime.o
 FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/point_sources.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
@@ -183,10 +183,13 @@ $(OBJDIR)/integral.o: $(CORE_obj) $(OBJDIR)/linalg.o src/mathtools/integral.f90 
 $(OBJDIR)/simplelinalg.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/linalg.o src/mathtools/simplelinalg.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/simplelinalg.f90 -o $@
 
-$(OBJDIR)/solver_interfaces.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/readtools.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o src/mathtools/solver_interfaces.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/solver_interfaces.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/readtools.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/krylov_precond.o src/mathtools/solver_interfaces.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/solver_interfaces.f90 -o $@
 
 #------end MATHTOOLS_obj---------------------------------
+
+$(OBJDIR)/krylov_precond.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/mathtools/krylov_precond.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/mathtools/krylov_precond.f90 -o $@
 
 $(OBJDIR)/sparse_operators.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/mathtools/sparse_operators.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/sparse_operators.f90 -o $@

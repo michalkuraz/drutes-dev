@@ -28,6 +28,7 @@ module solver_interfaces
   public :: jacobi_face
   public :: null_problem
   public :: gmres_face
+  public :: krylov_face
 
   
  contains
@@ -227,8 +228,6 @@ module solver_interfaces
       real(kind=rkind) :: gmres_reps, gmres_reps_abs, repsfin
       integer(kind=ikind) :: converge, fin
       real(kind=rkind) :: bnorm, relres
-      !> largest accepted true relative residual ||b - Ax||/||b|| of the row-scaled system
-      real(kind=rkind), parameter :: gmres_fail_relres = 1e-10_rkind
 
 
 
@@ -253,17 +252,21 @@ module solver_interfaces
 
       ! The stopping test inside gmres (1e-14 relative AND absolute) is often not reached even for a good
       ! solution, so the iteration limit alone (converge /= 0) does not mean failure. Decide on the true
-      ! relative residual of the (row-scaled) system instead: above gmres_fail_relres the solution is not
+      ! relative residual of the (row-scaled) system instead: above lin_relres_tol the solution is not
       ! used and femmat rejects the step (solver_error).
       if (converge /= 0) then
+      
         bnorm = norm2(b)
+        
         relres = norm2(b - spmatrix%mul(x))
+        
         if (bnorm > 0) relres = relres/bnorm
-        if (relres > gmres_fail_relres) then
+        
+        if (relres > lin_relres_tol) then
           solver_error = .true.
-          write(unit=terminal, fmt=*) "GMRES not converged, true relative residual:", relres
           call write_log("GMRES not converged, true relative residual:", real1=relres)
         end if
+        
       end if
                   
   !    call diag_precond(a=spmatrix, x=pde_common%xvect(1:fin,3), mode=-1)     
@@ -818,5 +821,214 @@ module solver_interfaces
 
 
     end subroutine Minres_face
+
+    !> Preconditioned Krylov solvers on a CSR copy of the matrix (module krylov_precond).
+    !! Names in drutes.conf/solver.conf:
+    !! - PCGjacobi, PCGilu0 ... symmetric matrices only, stops with an error message otherwise
+    !! - BiCGjacobi, BiCGilu0 ... any matrix
+    !! - GMRESilu0 ... any matrix, right-preconditioned GMRES(30)
+    !! - KRYLOVauto ... ILU(0), PCG if the matrix is symmetric (checked at every solve), otherwise BiCGstab,
+    !!   and if BiCGstab breaks down or does not converge, GMRES(30) from the same initial guess
+    !! Stops on the true relative residual lin_relres_tol (global4solver). Any failure sets solver_error,
+    !! femmat then rejects the time step. If ILU(0) meets a zero pivot, Jacobi is used for that solve.
+    subroutine krylov_face(A,b,x,itmax1,reps1,ilev1,itfin1,repsfin1,&
+                ll1,ll2,cond1,opcnt1,errcode1)
+                
+      use typy
+      use sparsematrix
+      use global4solver
+      use core_tools
+      use globals
+      use krylov_precond
+      
+      !> matrix of the system
+      class(smtx), intent(in out) :: A
+      !> right-hand side
+      real(kind=rkind), dimension(:), intent(in) :: b
+      !> initial guess on input, solution on output
+      real(kind=rkind), dimension(:), intent(in out) :: x
+      !> unused, the limit is lin_maxit from solver.conf
+      integer(kind=ikind), intent(in), optional :: itmax1
+      !> unused, the tolerance is lin_relres_tol from solver.conf
+      real(kind=rkind), intent(in), optional :: reps1
+      !> unused
+      integer, intent(in), optional :: ilev1
+      !> number of iterations done
+      integer(kind=ikind), intent(out), optional :: itfin1
+      !> true relative residual reached
+      real(kind=rkind), intent(out), optional :: repsfin1
+      !> unused
+      real(kind=rkind), intent(out), optional :: ll1, ll2, cond1
+      !> unused
+      type(tcount), intent(out), optional :: opcnt1
+      !> 0 = ok, otherwise failure
+      integer, intent(out), optional :: errcode1
+      
+      !> CSR copy of A
+      type(kcsr), save :: c
+      !> 1 = PCG, 2 = BiCGstab, 3 = GMRES
+      integer(kind=ikind) :: method
+      !> preconditioner: 1 = Jacobi, 2 = ILU(0)
+      integer(kind=ikind) :: ptype
+      !> restart length of GMRES
+      integer(kind=ikind), parameter :: gmres_restart = 30
+      !> .true. for KRYLOVauto
+      logical :: auto
+      !> initial guess, kept for the GMRES fallback of KRYLOVauto
+      real(kind=rkind), dimension(:), allocatable :: x0
+      integer(kind=ikind) :: its, its2, ierr
+      real(kind=rkind) :: relres
+
+
+      its = 0
+      
+      relres = huge(relres)
+      
+      call kcsr_from_smtx(A, c, ierr)
+      
+      if (ierr /= 0) then
+        call fail("Krylov solver: zero or missing diagonal entry in the matrix")
+        RETURN
+      end if
+      
+      auto = .false.
+      
+      select case(cut(solver_name))
+      
+        case("GMRESilu0")
+          method = 3
+          ptype = 2
+          
+        case("PCGjacobi")
+          method = 1
+          ptype = 1
+          call require_symmetric()
+          
+        case("PCGilu0")
+          method = 1
+          ptype = 2
+          call require_symmetric()
+          
+        case("BiCGjacobi")
+          method = 2
+          ptype = 1
+          
+        case("BiCGilu0")
+          method = 2
+          ptype = 2
+          
+        case default
+          ! KRYLOVauto
+          auto = .true.
+          ptype = 2
+          
+          if (kcsr_is_symmetric(c, 1e-12_rkind)) then
+            method = 1
+          else
+            method = 2
+          end if
+          
+      end select
+      
+      
+      if (ptype == 2) then
+      
+        call kcsr_ilu0(c, ierr)
+        
+        if (ierr /= 0) then
+          call write_log("Krylov solver: zero pivot in ILU(0), Jacobi preconditioner used for this solve")
+          ptype = 1
+        end if
+        
+      end if
+      
+      
+      select case(method)
+      
+        case(1)
+        
+          call kcsr_pcg(c, ptype, b, x, lin_relres_tol, lin_maxit, its, relres, ierr)
+          
+        case(2)
+        
+          if (auto) x0 = x
+          
+          call kcsr_bicgstab(c, ptype, b, x, lin_relres_tol, lin_maxit, its, relres, ierr)
+          
+          if (auto .and. ierr /= 0) then
+          
+            call write_log("KRYLOVauto: BiCGstab failed, switching to GMRES, relative residual:", real1=relres)
+            
+            x = x0
+            
+            call kcsr_gmres(c, ptype, b, x, lin_relres_tol, lin_maxit, gmres_restart, its2, relres, ierr)
+            
+            its = its + its2
+            
+          end if
+          
+        case(3)
+        
+          call kcsr_gmres(c, ptype, b, x, lin_relres_tol, lin_maxit, gmres_restart, its, relres, ierr)
+          
+      end select
+      
+      
+      if (ierr /= 0) call fail("Krylov solver not converged, true relative residual:")
+      
+      if (present(itfin1)) itfin1 = its
+      
+      if (present(repsfin1)) repsfin1 = relres
+      
+      if (present(errcode1)) errcode1 = int(ierr)
+      
+      
+      contains
+      
+      
+        !> PCG is defined only for symmetric matrices, stops with an error message otherwise
+        subroutine require_symmetric()
+        
+        
+          if (.not. kcsr_is_symmetric(c, 1e-12_rkind)) then
+          
+            call write_log("ERROR: the linear solver", text2=cut(solver_name), &
+              text3="requires a symmetric matrix, but the matrix of this problem is not symmetric. " // &
+              "Select BiCGilu0, GMRESilu0, KRYLOVauto or auto in drutes.conf/solver.conf")
+              
+            ERROR STOP
+            
+          end if
+          
+          
+        end subroutine require_symmetric
+        
+        
+        !> reports a failed solve, femmat then rejects the time step
+        subroutine fail(text)
+        
+          !> message for the log
+          character(len=*), intent(in) :: text
+          
+          
+          solver_error = .true.
+          
+          if (relres < huge(relres)) then
+            call write_log(text, real1=relres, text2="iterations:", int2=its)
+          else
+            call write_log(text)
+          end if
+          
+          if (present(itfin1)) itfin1 = its
+          
+          if (present(repsfin1)) repsfin1 = relres
+          
+          if (present(errcode1)) errcode1 = 1
+          
+          
+        end subroutine fail
+        
+      
+    end subroutine krylov_face
 
 end module solver_interfaces

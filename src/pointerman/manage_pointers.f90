@@ -55,6 +55,8 @@ module manage_pointers
 
       integer(kind=ikind) :: i, processes
       logical :: symetric
+      !> estimated number of unknowns (nodes x PDEs), used by the automatic solver choice
+      integer(kind=ikind) :: ndof_est
       
       
 
@@ -182,6 +184,41 @@ module manage_pointers
       
       
       
+      ndof_est = nodes%kolik*ubound(pde,1)
+      
+      if (cut(solver_name) == "auto") then
+      
+        ! KRYLOVauto in all dimensions: ILU(0) + PCG for symmetric matrices, BiCGstab (GMRES as fallback)
+        ! otherwise, the symmetry is checked at every solve. The DRUtES LDU is much slower even in 1D
+        ! (REevap 1D, 5786 unknowns: LDU 14 ms per solve, BiCGstab-ILU(0) 2 ms, 1 iteration). A banded LU
+        ! after RCM reordering for 1D is a candidate for a later direct option.
+        solver_name = "KRYLOVauto"
+        
+        itersolver = .true.
+        
+        call write_log("linear solver selected automatically:", text2=cut(solver_name))
+        
+      else
+      
+        call write_log("linear solver selected by user:", text2=cut(solver_name))
+        
+      end if
+      
+      call write_log("  dimension:", int1=int(drutes_config%dimen, ikind), text2="coupled PDEs:", &
+        int2=int(ubound(pde,1), ikind), text3="degrees of freedom (nodes x PDEs):", int3=ndof_est)
+        
+      select case(cut(solver_name))
+      
+        case("GMRES")
+          call write_log("  relative residual tolerance:", real1=lin_relres_tol)
+          
+        case("PCGjacobi","PCGilu0","BiCGjacobi","BiCGilu0","GMRESilu0","KRYLOVauto")
+          call write_log("  relative residual tolerance:", real1=lin_relres_tol, &
+            text2="Krylov iteration limit:", int2=lin_maxit)
+            
+      end select
+      
+      
       select case(cut(solver_name))
         case("LDU","LDUbalanced","LDUdefault")
           solve_matrix => LDU_face
@@ -193,6 +230,8 @@ module manage_pointers
           solve_matrix => LDU_uncoupled_face
         case("GMRES")
           solve_matrix => gmres_face
+        case("PCGjacobi","PCGilu0","BiCGjacobi","BiCGilu0","GMRESilu0","KRYLOVauto")
+          solve_matrix => krylov_face
       end select
 
       

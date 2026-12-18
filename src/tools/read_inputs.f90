@@ -1252,7 +1252,10 @@ module read_inputs
       use global4solver
       use core_tools
       
-      character(len=256), dimension(8) :: options
+      character(len=256), dimension(15) :: options
+      integer :: ierr
+      real(kind=rkind) :: tmpreal
+      integer(kind=ikind) :: tmpint
       
       options(1) = "LDU"
       options(2) = "LDUbalanced"
@@ -1262,12 +1265,49 @@ module read_inputs
       options(6) = "LDUPCG"
       options(7) = "LDULDU"
       options(8) = "GMRES"
+      options(9) = "PCGjacobi"
+      options(10) = "PCGilu0"
+      options(11) = "BiCGjacobi"
+      options(12) = "BiCGilu0"
+      options(13) = "KRYLOVauto"
+      options(14) = "GMRESilu0"
+      options(15) = "auto"
 
       call fileread(solver_name, file_solver, options=options)
 
       
       
       call fileread(record_solver_time, file_solver)
+      
+      ! optional lines (older solver.conf files end here): linear tolerance and Krylov iteration limit
+      call comment(file_solver)
+      
+      read(unit=file_solver, fmt=*, iostat=ierr) tmpreal
+      
+      if (ierr == 0) then
+      
+        if (tmpreal <= 0 .or. tmpreal >= 1) then
+          call file_error(file_solver, "the relative residual tolerance of the linear solver must be in (0,1)")
+        end if
+        
+        lin_relres_tol = tmpreal
+        
+        call comment(file_solver)
+        
+        read(unit=file_solver, fmt=*, iostat=ierr) tmpint
+        
+        if (ierr == 0) then
+        
+          if (tmpint < 1) then
+            call file_error(file_solver, "the maximal number of linear iterations must be positive")
+          end if
+          
+          lin_maxit = tmpint
+          
+        end if
+        
+      end if
+      
       
       if (cut(solver_name) == "LDU" .or. cut(solver_name) == "LDUbalanced") then
         itersolver = .false.
