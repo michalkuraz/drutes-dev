@@ -1088,6 +1088,7 @@ module readtools
       use pde_objs
       use core_tools
       use debug_tools
+      use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
 
 
       integer, intent(in) :: unitW
@@ -1201,8 +1202,6 @@ module readtools
 
           counter = counter - 1
           
-          tmp=-1.0
-          
           counter2=0
           
           n=2
@@ -1215,7 +1214,9 @@ module readtools
               allocate(tester(n))
             end if
              
-            tester = sqrt(tmp)
+            ! a quiet NaN marks the entries not read from the file (the number of columns is counted below);
+            ! sqrt(-1) raised an invalid floating point exception (a SIGFPE with -ffpe-trap=invalid)
+            tester = ieee_value(tester, ieee_quiet_nan)
             call comment(fileid)
             read(unit=fileid, fmt=*, iostat=ierr) tester
             if (isnan(tester(ubound(tester,1))) ) then

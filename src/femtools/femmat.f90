@@ -68,6 +68,10 @@ module femmat
       integer :: ierr_loc, ll
       real(kind=rkind), dimension(:), allocatable :: vcttmp
       real(kind=rkind) :: lambda_l, lambda_h, tmpxx=0, maxtime=0, solver_start, solver_end, picard_old
+      !> Picard change of the first iteration
+      real(kind=rkind) :: picard_first
+      !> number of consecutive iterations with a growing Picard change
+      integer(kind=ikind) :: picard_grows
       
      
 !      real(kind=rkind), dimension(2) :: printtimes
@@ -84,6 +88,10 @@ module femmat
       allocate(vcttmp(ubound(pde_common%bvect,1)))
       
       picard_old = huge(picard_old)
+
+      picard_first = huge(picard_first)
+
+      picard_grows = 0
       
 !      printtimes = [10.0_rkind, 200.0_rkind]
       
@@ -136,18 +144,14 @@ module femmat
         end if
           
   
-        if (pcg_it > 0.55*fin) then 
-
-          ierr=-1
-
-        else
-
-          ierr=0
-
-        end if
+        ! a linear solver failure is reported by solver_error above (the former proxy pcg_it > 0.55*fin,
+        ! which shortened the time step, only matched GMRES on small systems)
+        ierr = 0
 		  
     
-        error = norm2(pde_common%xvect(1:fin,2)-pde_common%xvect(1:fin,3))/ubound(pde_common%xvect,1)
+        ! RMS change of the solution per unknown, in the units of the solution (scale free, independent
+        ! of the number of unknowns; the former norm2/N got looser as the mesh was refined)
+        error = norm2(pde_common%xvect(1:fin,2)-pde_common%xvect(1:fin,3))/sqrt(real(fin, rkind))
         
         
         write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion:", error
@@ -179,20 +183,31 @@ module femmat
 
         end if
         
-        if (itcount == 1) picard_old = error
-        
-        if (itcount >= 3) then
+        ! divergence: the change grows in two consecutive iterations, or exceeds the change of the first
+        ! iteration; a single rise is a common oscillation of the Picard iteration near the tolerance and is
+        ! accepted (rejecting it halved the time step needlessly), stagnation is stopped by max_itcount
+        if (itcount == 1) picard_first = error
 
-          if (error > picard_old) then
+        if (itcount >= 2 .and. error > picard_old) then
 
-            ierr = 2
-            success = .false.
-            call results_eraser()
-            RETURN
+          picard_grows = picard_grows + 1
 
-          end if
+        else
+
+          picard_grows = 0
 
         end if
+
+        if (itcount >= 3 .and. (picard_grows >= 2 .or. error > picard_first)) then
+
+          ierr = 2
+          success = .false.
+          call results_eraser()
+          RETURN
+
+        end if
+
+        picard_old = error
         
         if (isnan(error)) then
 
@@ -206,7 +221,8 @@ module femmat
 
 
 
-        if (error <= iter_criterion) then
+        ! a linear problem is solved exactly by the first iteration
+        if (error <= iter_criterion .or. .not. pde_common%nonlinear) then
 
           if (ierr /= -1) ierr = 0
           

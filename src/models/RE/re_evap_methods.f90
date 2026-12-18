@@ -64,16 +64,7 @@ module re_evap_methods
         theta = pde_loc%mass(1)%val(pde_loc, layer, quadpnt)
     
         
-        do i=pos, ubound(pde_loc%bc(edge_id)%series,1)
-          if (pde_loc%bc(edge_id)%series(i,1) > time) then
-            if (i > 1) then
-              pos = i-1
-            else
-              pos = i
-            end if
-            EXIT
-          end if
-        end do
+        pos = bc_series_record(pde_loc%bc(edge_id), time)
     
         
         

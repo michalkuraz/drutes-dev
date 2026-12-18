@@ -1284,6 +1284,18 @@ module read_inputs
 
       call fileread(solver_name, file_solver, options=options)
 
+      ! broken solvers: PCGdiag and PCGbalanced (CG on the normal equations, NaN in the first solve with
+      ! diagonal scaling, the row balanced variant applies CG to a nonsymmetric matrix), BJLDU (undefined
+      ! iteration count, fails on coupled problems)
+      select case(cut(solver_name))
+
+        case("PCGdiag", "PCGbalanced", "BJLDU")
+
+          call file_error(file_solver, "the linear solver "//cut(solver_name)//" is disabled (unreliable), &
+                          &use auto, KRYLOVauto, GMRESilu0, BiCGilu0 or PCGilu0 (symmetric matrices only)")
+
+      end select
+
       
       
       call fileread(record_solver_time, file_solver)

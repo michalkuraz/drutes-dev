@@ -100,7 +100,9 @@ module heat_pointers
       
       call heat_read(pde_loc)
       
-      pde_common%nonlinear = .false. 
+      ! heat conduction alone is linear (the second Picard iteration changes nothing), coupled with
+      ! the Richards equation (REevap) it is nonlinear
+      if (ubound(pde,1) == 1) pde_common%nonlinear = .false.
       
       pde_loc%pde_fnc(pde_loc%order)%dispersion => heat_conduct
       

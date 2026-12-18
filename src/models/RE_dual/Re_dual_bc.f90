@@ -58,24 +58,16 @@ module Re_dual_bc
         
 
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              layer=elements%material(el_id)
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          layer=elements%material(el_id)
 	       
-              select case (pde_loc%mfswitch)
-                case("m")
-                  bcval = pde_loc%bc(edge_id)%series(j,2)*exchange(layer)%weightm
-                case("f")
-                  bcval = pde_loc%bc(edge_id)%series(j,2)*exchange(layer)%weightf
-              end select
-              EXIT
-            end if
-          end do
+          select case (pde_loc%mfswitch)
+            case("m")
+              bcval = pde_loc%bc(edge_id)%series(j,2)*exchange(layer)%weightm
+            case("f")
+              bcval = pde_loc%bc(edge_id)%series(j,2)*exchange(layer)%weightf
+          end select
         else
           layer=elements%material(el_id)
           select case (pde_loc%mfswitch)
@@ -138,18 +130,10 @@ module Re_dual_bc
         
 
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              layer=elements%material(el_id)
-              bcval = pde_loc%bc(edge_id)%series(j,2)*weight
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          layer=elements%material(el_id)
+          bcval = pde_loc%bc(edge_id)%series(j,2)*weight
         else
           layer=elements%material(el_id)
           bcval = pde_loc%bc(edge_id)%value*weight
@@ -264,18 +248,10 @@ module Re_dual_bc
 
 
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-          j = i-1
-              else
-          j = i
-              end if
-              rain = pde_loc%bc(edge_id)%series(j,2)
-              evap = pde_loc%bc(edge_id)%series(j,3)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          rain = pde_loc%bc(edge_id)%series(j,2)
+          evap = pde_loc%bc(edge_id)%series(j,3)
         else
           print *, "atmospheric boundary must be time dependent, check record for the boundary", edge_id
           ERROR STOP

@@ -76,7 +76,9 @@ module pde_objs
     real(kind=rkind), dimension(:), allocatable :: bvect
     real(kind=rkind), dimension(:,:), allocatable :: xvect
     integer(kind=ikind), dimension(:), allocatable :: invpermut
-    logical :: nonlinear
+    !> .false. for a problem linear in the unknowns: the time step is accepted after the first iteration
+    !! (femmat::solve_picard), set by the model linker; a coupled problem is nonlinear
+    logical :: nonlinear = .true.
     procedure(timeint_fnc), nopass, pointer          :: time_integ
     integer :: timeint_method
     integer(kind=ikind)                              :: processes
@@ -530,8 +532,11 @@ module pde_objs
 
   end interface
   
-  public :: getgradp1, getvalp1, do_nothing, barycentric
+  public :: getgradp1, getvalp1, do_nothing, barycentric, bc_series_record
   private :: getvalp1loc
+  
+  !> .true. once the warning about the time past the last record of the boundary time series was written
+  logical, private :: series_end_warned = .false.
   
   type(PDE_str), dimension(:), allocatable,  public :: PDE
   type(pde_common_str), public :: pde_common
@@ -985,5 +990,51 @@ module pde_objs
     subroutine do_nothing()
     
     end subroutine do_nothing
+    
+    
+    !> Record of the unsteady boundary data (bc%series) valid at time t: the last record with
+    !! series(j,1) <= t, the values are piecewise constant; the first record before series(1,1).
+    !! At and after the last record time the last record is held, with one warning in the log per run
+    !! (readbcvals requires the last record time >= end time, the final time level reaches it).
+    function bc_series_record(bc, t) result(j)
+      use typy
+      use core_tools, only: write_log
+
+      !> boundary condition with the time series in bc%series
+      type(boundary_vals), intent(in) :: bc
+      !> time
+      real(kind=rkind), intent(in) :: t
+      !> index of the valid record in bc%series
+      integer(kind=ikind) :: j
+
+      integer(kind=ikind) :: i, n
+
+
+      n = ubound(bc%series,1)
+
+      do i=1, n
+
+        if (bc%series(i,1) > t) then
+
+          j = max(i-1, 1_ikind)
+
+          RETURN
+
+        end if
+
+      end do
+
+      j = n
+
+      if (t > bc%series(n,1) .and. .not. series_end_warned) then
+
+        series_end_warned = .true.
+
+        call write_log("time is past the last record of an unsteady boundary condition file, &
+                       &the last record is held, boundary ID:", int1=bc%ID)
+
+      end if
+
+    end function bc_series_record
     
 end module pde_objs

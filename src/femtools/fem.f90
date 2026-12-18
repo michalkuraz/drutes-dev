@@ -286,7 +286,8 @@ module fem
         case(1,2)
 
           dtprev = time_step
-          time_step = max(dtmin, 0.9*time_step)
+          ! failed step: halve the time step (with 0.9 the same step was retried dozens of times)
+          time_step = max(dtmin, 0.5*time_step)
           success_it = .false.
 
           if (abs(time_step - dtmin) < epsilon(dtmin)) then

@@ -193,17 +193,9 @@ module heat_fnc
       edge_id = nodes%edge(elements%data(el_id, node_order))
       if (present(value)) then
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              tempval = pde_loc%bc(edge_id)%series(j,2)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          tempval = pde_loc%bc(edge_id)%series(j,2)
         else
           tempval =  pde_loc%bc(edge_id)%value
         end if
@@ -242,17 +234,9 @@ module heat_fnc
       
       if (present(value)) then
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                 j = i-1
-              else
-                 j = i
-              end if
-              tempval = pde_loc%bc(edge_id)%series(j,2)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          tempval = pde_loc%bc(edge_id)%series(j,2)
         else
           tempval =  pde_loc%bc(edge_id)%value
         end if

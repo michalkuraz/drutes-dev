@@ -1194,22 +1194,14 @@ module freeze_helper
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))        
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              quadpnt%type_pnt = ndpt
-              quadpnt%column=1
-              quadpnt%order = elements%data(el_id,node_order)
-              T =  pde_loc%getval(quadpnt)
-              bcval = -hc*(T-pde_loc%bc(edge_id)%series(j,2))
-              value = bcval
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          quadpnt%type_pnt = ndpt
+          quadpnt%column=1
+          quadpnt%order = elements%data(el_id,node_order)
+          T =  pde_loc%getval(quadpnt)
+          bcval = -hc*(T-pde_loc%bc(edge_id)%series(j,2))
+          value = bcval
         else
           quadpnt%type_pnt = ndpt
           quadpnt%column=1
@@ -1251,22 +1243,14 @@ module freeze_helper
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))        
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              quadpnt%type_pnt = ndpt
-              quadpnt%column=1
-              quadpnt%order = elements%data(el_id,node_order)
-              T =  pde_loc%getval(quadpnt)
-              bcval = -hcbot*(T-pde_loc%bc(edge_id)%series(j,2))
-              value = bcval
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          quadpnt%type_pnt = ndpt
+          quadpnt%column=1
+          quadpnt%order = elements%data(el_id,node_order)
+          T =  pde_loc%getval(quadpnt)
+          bcval = -hcbot*(T-pde_loc%bc(edge_id)%series(j,2))
+          value = bcval
         else
           quadpnt%type_pnt = ndpt
           quadpnt%column=1

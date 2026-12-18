@@ -147,13 +147,7 @@ module dummy_procs
       if (present(value) .or. present(valarray)) then
         id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(id)%file) then
-          j = ubound(pde_loc%bc(id)%series,1)
-          do i=1, ubound(pde_loc%bc(id)%series,1)
-            if (pde_loc%bc(id)%series(i,1) > time) then
-              j = max(i-1, 1_ikind)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(id), time)
           alpha = pde_loc%bc(id)%series(j,2)
           uext = pde_loc%bc(id)%series(j,3)
         else

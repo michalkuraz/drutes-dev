@@ -190,17 +190,9 @@ module re_total
       
       if (present(value)) then
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              value = pde_loc%bc(edge_id)%series(j,2) + retot_elevation(el_id, node_order)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          value = pde_loc%bc(edge_id)%series(j,2) + retot_elevation(el_id, node_order)
         else
           value = pde_loc%bc(edge_id)%value + retot_elevation(el_id, node_order)
         end if
@@ -242,17 +234,9 @@ module re_total
 
       if (present(value)) then
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              tempval = pde_loc%bc(edge_id)%series(j,2)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          tempval = pde_loc%bc(edge_id)%series(j,2)
         else
           tempval =  pde_loc%bc(edge_id)%value
         end if
@@ -473,17 +457,9 @@ module re_total
         i = pde_loc%permut(elements%data(el_id, node_order))
         
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              bcval = pde_loc%bc(edge_id)%series(j,2)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          bcval = pde_loc%bc(edge_id)%series(j,2)
         else
           bcval = pde_loc%bc(edge_id)%value
         end if
@@ -532,18 +508,10 @@ module re_total
         i = pde_loc%permut(elements%data(el_id, node_order))
 
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              rain = pde_loc%bc(edge_id)%series(j,2)
-              evap = pde_loc%bc(edge_id)%series(j,3)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          rain = pde_loc%bc(edge_id)%series(j,2)
+          evap = pde_loc%bc(edge_id)%series(j,3)
         else
           print *, "atmospheric boundary must be time dependent, check record for the boundary", edge_id
           ERROR STOP
@@ -633,18 +601,10 @@ module re_total
         i = pde_loc%permut(elements%data(el_id, node_order))
 
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              rain = pde_loc%bc(edge_id)%series(j,2)
-              evap = pde_loc%bc(edge_id)%series(j,3)
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          rain = pde_loc%bc(edge_id)%series(j,2)
+          evap = pde_loc%bc(edge_id)%series(j,3)
         else
           print *, "atmospheric boundary must be time dependent, check record for the boundary", edge_id
           ERROR STOP

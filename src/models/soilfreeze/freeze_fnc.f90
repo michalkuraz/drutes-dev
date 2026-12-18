@@ -979,16 +979,8 @@ module freeze_fnc
         end if
         edge_id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
           if(switch) then
             layer = elements%material(el_id)
             call  diffhh(pde_loc, layer, quadpnt, tensor = Klh(1:D,1:D))
@@ -1092,16 +1084,8 @@ module freeze_fnc
         end if
         edge_id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
           if(switch) then
             layer = elements%material(el_id)
             call  diffhh(pde_loc, layer, quadpnt, tensor = Klh(1:D,1:D))
@@ -1186,18 +1170,10 @@ module freeze_fnc
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              bcval = pde_loc%bc(edge_id)%series(j,2)
-              value = bcval
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          bcval = pde_loc%bc(edge_id)%series(j,2)
+          value = bcval
         else
           quadpnt%type_pnt = ndpt
           quadpnt%column = 2 ! otherwise column is random integer number
@@ -1259,18 +1235,10 @@ module freeze_fnc
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(edge_id)%file) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              bcval = pde_loc%bc(edge_id)%series(j,2)
-              value = bcval
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          bcval = pde_loc%bc(edge_id)%series(j,2)
+          value = bcval
         else
           quadpnt%type_pnt = ndpt
           quadpnt%column = 2 ! otherwise column is random integer number
@@ -1336,32 +1304,16 @@ module freeze_fnc
         if (present(value)) then
           edge_id = nodes%edge(elements%data(el_id, node_order))
           i = pde_loc%permut(elements%data(el_id, node_order))
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              bcval = pde_loc%bc(edge_id)%series(j,2)
-              value = bcval
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          bcval = pde_loc%bc(edge_id)%series(j,2)
+          value = bcval
        end if
         if (present(code)) then
-          do i=1, ubound(pde_loc%bc(edge_id)%series,1)
-            if (pde_loc%bc(edge_id)%series(i,1) > time) then
-              if (i > 1) then
-                j = i-1
-              else
-                j = i
-              end if
-              code_tmp = pde_loc%bc(edge_id)%series(j,3)
-              code = code_tmp
-              EXIT
-            end if
-          end do
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+
+          code_tmp = pde_loc%bc(edge_id)%series(j,3)
+          code = code_tmp
         end if 
       else
       end if
