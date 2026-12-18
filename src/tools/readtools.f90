@@ -1365,7 +1365,7 @@ module readtools
           &units, e.g. pressure head [m], temperature [K], concentration). Since December 2026 the tolerance is &
           &defined in the model configuration files, on the line just before the boundary conditions, and no &
           &longer in drutes.conf/global.conf. Add it before the line reported above, see the configuration files &
-          &shipped with DRUtES for an example, or run tools/migrate_picard_tol.py on your drutes.conf directory."
+          &shipped with DRUtES for an example."
 
         call file_error(fileid, trim(msg))
 

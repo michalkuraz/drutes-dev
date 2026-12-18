@@ -196,8 +196,7 @@ module read_inputs
           &between two iterations (L-infinity norm, in the units of the solution), in the model configuration &
           &file, on the line just before the boundary conditions (e.g. drutes.conf/water.conf/matrix.conf, &
           &drutes.conf/heat/heat.conf, drutes.conf/ADE/contaminant.conf). Remove the tolerance from global.conf &
-          &and add it to the configuration file(s) of your model, see the files shipped with DRUtES, or run &
-          &tools/migrate_picard_tol.py on your drutes.conf directory.")
+          &and add it to the configuration file(s) of your model, see the files shipped with DRUtES.")
 
       end if
       
