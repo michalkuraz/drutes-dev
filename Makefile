@@ -126,47 +126,10 @@ MODEL_objs := $(RE_obj) $(BOUSSINESQ_obj) $(ADE_obj) $(REDUAL_obj) $(HEAT_obj) $
 
 ALL_objs := $(CORE_obj) $(TOOLS_obj) $(POINTERMAN_obj) $(MATHTOOLS_obj) $(FEMTOOLS_obj) $(DECOMPO_obj)  $(PMAoo_obj) $(MODEL_objs)
 
-# module dependencies from the use statements of the sources, so that parallel builds (make -j) and
-# rebuilds after an interface change compile the modules in the right order. The awk program below writes
-# a line "obj: dep" (a prerequisite without a recipe) for every module used by an object, only for the objects
-# built here (ALL_objs and main.o); the compile rules stay below.
-F90DEPS := $(BUILD)/f90deps.mk
-F90SRCS := $(shell find src -name '*.f90')
+# Module dependencies: the rule of every object lists the objects of all modules its source uses (directly,
+# or through another object of the list). When you add a "use" statement, add the object of that module to
+# the rule, otherwise a parallel build (make -j) can compile the file before the module exists.
 
-define F90DEPS_AWK
-  function base(f) { sub(/.*\//, "", f); sub(/\.f90$$/, "", f); return objdir "/" f ".o" }
-  FNR == 1 { obj = base(FILENAME) }
-  {
-    line = tolower($$0)
-    gsub(/\r/, "", line)
-    sub(/!.*/, "", line)
-    if (line ~ /^[ \t]*module[ \t]+[a-z0-9_]+[ \t]*$$/) {
-      split(line, w, /[ \t]+/); name = (w[1] == "" ? w[3] : w[2])
-      if (name != "procedure") owner[name] = obj
-    } else if (line ~ /^[ \t]*use[ \t,]/) {
-      sub(/^[ \t]*use[ \t]*/, "", line)
-      sub(/^,[ \t]*(intrinsic|non_intrinsic)[ \t]*::[ \t]*/, "", line)
-      sub(/^::[ \t]*/, "", line)
-      split(line, w, /[ \t,]+/)
-      uses[obj, w[1]] = 1
-    }
-  }
-  END {
-    for (key in uses) {
-      split(key, p, SUBSEP)
-      o = p[1]; d = owner[p[2]]
-      if (d == "" || d == o) continue
-      if (index(objs, " " o " ") == 0 || index(objs, " " d " ") == 0) continue
-      print o ": " d
-    }
-  }
-endef
-export F90DEPS_AWK
-
-$(F90DEPS): Makefile $(F90SRCS) | $(BUILD)
-	@awk -v objdir="$(OBJDIR)" -v objs=" $(OBJDIR)/main.o $(ALL_objs) " "$$F90DEPS_AWK" $$(find src -name '*.f90' | sort) | sort -u > $@
--include $(F90DEPS)
- 
 #-----------------------------------------------------------------
 
 #-------begin CORE_obj--------------------------------
@@ -179,7 +142,7 @@ $(OBJDIR)/global_objs.o: $(OBJDIR)/typy.o $(PMAoo_obj) src/core/global_objs.f90 
 $(OBJDIR)/global4solver.o: $(OBJDIR)/typy.o src/core/global4solver.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/core/global4solver.f90 -o $@
 	
-$(OBJDIR)/pde_objs.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(PMAoo_obj) $(OBJDIR)/globals.o $(OBJDIR)/decomp_vars.o src/core/pde_objs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/pde_objs.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(PMAoo_obj) $(OBJDIR)/globals.o $(OBJDIR)/decomp_vars.o $(OBJDIR)/core_tools.o $(OBJDIR)/debug_tools.o src/core/pde_objs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/core/pde_objs.f90 -o $@
 	
 $(OBJDIR)/globals.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o src/core/globals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -213,7 +176,7 @@ $(OBJDIR)/gmres_solver.o: $(CORE_obj) src/mathtools/gmres_solver.f90 | $(BUILD) 
 $(OBJDIR)/integral.o: $(CORE_obj) $(OBJDIR)/linalg.o src/mathtools/integral.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/integral.f90 -o $@
 
-$(OBJDIR)/simplelinalg.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/linalg.o src/mathtools/simplelinalg.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/simplelinalg.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/linalg.o $(OBJDIR)/printtools.o src/mathtools/simplelinalg.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/simplelinalg.f90 -o $@
 
 $(OBJDIR)/solver_interfaces.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/readtools.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/krylov_precond.o src/mathtools/solver_interfaces.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -250,7 +213,7 @@ $(OBJDIR)/sparsematrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/sparsematri
 $(OBJDIR)/csrmatrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/csrmatrix.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/csrmatrix.f90 -o $@
 
-$(OBJDIR)/sparsematrix_int.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/sparsematrix_int.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/sparsematrix_int.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o src/pma++/sparsematrix_int.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/sparsematrix_int.f90 -o $@
 	
 $(OBJDIR)/solvers.o: $(OBJDIR)/global4solver.o $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/solvers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -275,7 +238,7 @@ $(OBJDIR)/readtools.o: $(CORE_obj) src/tools/readtools.f90 | $(BUILD) $(OBJDIR) 
 $(OBJDIR)/printtools.o: $(CORE_obj) src/tools/printtools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/tools/printtools.f90 -o $@
 	
-$(OBJDIR)/geom_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/core_tools.o $(OBJDIR)/readtools.o src/tools/geom_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/geom_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/core_tools.o $(OBJDIR)/readtools.o $(OBJDIR)/printtools.o src/tools/geom_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/tools/geom_tools.f90 -o $@
 
 $(OBJDIR)/simegen.o: $(CORE_obj) $(OBJDIR)/core_tools.o $(OBJDIR)/geom_tools.o src/tools/simegen.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -284,7 +247,7 @@ $(OBJDIR)/simegen.o: $(CORE_obj) $(OBJDIR)/core_tools.o $(OBJDIR)/geom_tools.o s
 $(OBJDIR)/read_inputs.o: $(OBJDIR)/simegen.o $(OBJDIR)/objfnc.o $(CORE_obj) $(OBJDIR)/readtools.o src/tools/read_inputs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/tools/read_inputs.f90 -o $@
 
-$(OBJDIR)/drutes_init.o: $(OBJDIR)/read_inputs.o $(OBJDIR)/readtools.o $(OBJDIR)/core_tools.o $(CORE_obj) src/tools/drutes_init.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/drutes_init.o: $(OBJDIR)/read_inputs.o $(OBJDIR)/readtools.o $(OBJDIR)/core_tools.o $(CORE_obj) $(OBJDIR)/printtools.o src/tools/drutes_init.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/tools/drutes_init.f90 -o $@
 
 $(OBJDIR)/postpro.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/geom_tools.o src/tools/postpro.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -309,7 +272,7 @@ $(OBJDIR)/re_constitutive.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/re_globals.o src
 $(OBJDIR)/re_total.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/re_constitutive.o src/models/RE/re_total.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/RE/re_total.f90 -o $@
 
-$(OBJDIR)/re_reader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/re_globals.o src/models/RE/re_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/re_reader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/re_constitutive.o src/models/RE/re_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/RE/re_reader.f90 -o $@
 
 $(OBJDIR)/re_pointers.o: $(CORE_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_total.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_evap_methods.o src/models/RE/re_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -327,13 +290,13 @@ $(OBJDIR)/re_evap_methods.o: $(CORE_obj) $(OBJDIR)/re_globals.o $(OBJDIR)/re_con
 $(OBJDIR)/heat_globals.o: $(CORE_obj) src/models/heat/heat_globals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_globals.f90 -o $@
 
-$(OBJDIR)/heat_fnc.o: $(CORE_obj) $(OBJDIR)/heat_globals.o src/models/heat/heat_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/heat_fnc.o: $(CORE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/geom_tools.o $(OBJDIR)/re_total.o src/models/heat/heat_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_fnc.f90 -o $@
 
 $(OBJDIR)/heat_reader.o: $(CORE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o src/models/heat/heat_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_reader.f90 -o $@
 
-$(OBJDIR)/heat_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o $(OBJDIR)/heat_reader.o src/models/heat/heat_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/heat_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o $(OBJDIR)/heat_reader.o $(OBJDIR)/ADE_globals.o src/models/heat/heat_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_pointers.f90 -o $@
 #------end HEAT_obj-------------------------------------
 
@@ -342,16 +305,16 @@ $(OBJDIR)/heat_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/heat_globals.o $(OBJD
 $(OBJDIR)/freeze_globs.o: $(CORE_obj) src/models/soilfreeze/freeze_globs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/soilfreeze/freeze_globs.f90 -o $@
 
-$(OBJDIR)/freeze_helper.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/freeze_globs.o src/models/soilfreeze/freeze_helper.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/freeze_helper.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/freeze_globs.o $(OBJDIR)/heat_globals.o src/models/soilfreeze/freeze_helper.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/soilfreeze/freeze_helper.f90 -o $@
 
-$(OBJDIR)/freeze_fnc.o: $(CORE_obj) $(OBJDIR)/freeze_helper.o $(OBJDIR)/freeze_globs.o src/models/soilfreeze/freeze_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/freeze_fnc.o: $(CORE_obj) $(OBJDIR)/freeze_helper.o $(OBJDIR)/freeze_globs.o $(OBJDIR)/heat_globals.o src/models/soilfreeze/freeze_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/soilfreeze/freeze_fnc.f90 -o $@
 
-$(OBJDIR)/freeze_reader.o: $(CORE_obj) $(OBJDIR)/freeze_globs.o src/models/soilfreeze/freeze_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/freeze_reader.o: $(CORE_obj) $(OBJDIR)/freeze_globs.o $(OBJDIR)/readtools.o src/models/soilfreeze/freeze_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/soilfreeze/freeze_reader.f90 -o $@
 
-$(OBJDIR)/freeze_pointers.o: $(CORE_obj) $(RE_obj) $(HEAT_obj) $(OBJDIR)/freeze_globs.o $(OBJDIR)/freeze_reader.o src/models/soilfreeze/freeze_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/freeze_pointers.o: $(CORE_obj) $(RE_obj) $(HEAT_obj) $(OBJDIR)/freeze_globs.o $(OBJDIR)/freeze_reader.o $(OBJDIR)/freeze_fnc.o src/models/soilfreeze/freeze_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/soilfreeze/freeze_pointers.f90 -o $@
 #------end frozen_obj -----------------------------------
 
@@ -359,13 +322,13 @@ $(OBJDIR)/freeze_pointers.o: $(CORE_obj) $(RE_obj) $(HEAT_obj) $(OBJDIR)/freeze_
 $(OBJDIR)/ADE_globals.o: $(CORE_obj) src/models/ADE/ADE_globals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_globals.f90 -o $@
 
-$(OBJDIR)/ADE_fnc.o: $(CORE_obj) $(OBJDIR)/ADE_globals.o src/models/ADE/ADE_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ADE_fnc.o: $(CORE_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/re_globals.o $(OBJDIR)/read_inputs.o src/models/ADE/ADE_fnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_fnc.f90 -o $@
 
 $(OBJDIR)/ADE_reader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o src/models/ADE/ADE_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_reader.f90 -o $@
 
-$(OBJDIR)/ADE_pointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ADE_pointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) $(OBJDIR)/ADE_fnc.o src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_pointers.f90 -o $@
 #------end ADE_obj---------------------------------
 
@@ -387,7 +350,7 @@ $(OBJDIR)/Re_dual_coupling.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/Re_dual_globals
 $(OBJDIR)/Re_dual_tab.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/Re_dual_globals.o $(OBJDIR)/Re_dual_reader.o $(OBJDIR)/Re_dual_totH.o $(OBJDIR)/Re_dual_coupling.o src/models/RE_dual/Re_dual_tab.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/RE_dual/Re_dual_tab.f90 -o $@
 
-$(OBJDIR)/Re_dual_bc.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/Re_dual_globals.o src/models/RE_dual/Re_dual_bc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/Re_dual_bc.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/Re_dual_globals.o $(OBJDIR)/Re_dual_totH.o src/models/RE_dual/Re_dual_bc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/RE_dual/Re_dual_bc.f90 -o $@
 
 $(OBJDIR)/Re_dual_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/Re_dual_reader.o $(OBJDIR)/Re_dual_totH.o $(OBJDIR)/Re_dual_tab.o $(OBJDIR)/Re_dual_bc.o src/models/RE_dual/Re_dual_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -425,13 +388,13 @@ $(OBJDIR)/facet_integrals.o: $(CORE_obj) $(TOOLS_obj) src/femtools/facet_integra
 $(OBJDIR)/point_sources.o: $(CORE_obj) $(TOOLS_obj) src/femtools/point_sources.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/point_sources.f90 -o $@
 
-$(OBJDIR)/capmat.o: $(CORE_obj) src/femtools/capmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/capmat.o: $(CORE_obj) $(OBJDIR)/feminittools.o src/femtools/capmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/capmat.f90 -o $@
 
-$(OBJDIR)/stiffmat.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/fem_tools.o src/femtools/stiffmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/stiffmat.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/fem_tools.o $(OBJDIR)/feminittools.o src/femtools/stiffmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/stiffmat.f90 -o $@
 
-$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomp_tools.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/femmat.f90 -o $@
 
 $(OBJDIR)/fem.o: $(CORE_obj) $(MATHTOOLS_obj) $(DECOMPO_obj) $(TOOLS_obj) $(OBJDIR)/femmat.o src/femtools/fem.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -443,13 +406,13 @@ $(OBJDIR)/fem.o: $(CORE_obj) $(MATHTOOLS_obj) $(DECOMPO_obj) $(TOOLS_obj) $(OBJD
 $(OBJDIR)/kinglobs.o: $(CORE_obj) src/models/kinwave/kinglobs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/kinwave/kinglobs.f90 -o $@
 
-$(OBJDIR)/kinfnc.o: $(CORE_obj) $(OBJDIR)/kinglobs.o src/models/kinwave/kinfnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/kinfnc.o: $(CORE_obj) $(OBJDIR)/kinglobs.o $(OBJDIR)/geom_tools.o $(OBJDIR)/heat_globals.o src/models/kinwave/kinfnc.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/kinwave/kinfnc.f90 -o $@
 
-$(OBJDIR)/kinreader.o: $(CORE_obj) $(OBJDIR)/kinglobs.o src/models/kinwave/kinreader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/kinreader.o: $(CORE_obj) $(OBJDIR)/kinglobs.o $(OBJDIR)/geom_tools.o src/models/kinwave/kinreader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/kinwave/kinreader.f90 -o $@
 
-$(OBJDIR)/kinpointer.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/kinglobs.o $(OBJDIR)/kinreader.o src/models/kinwave/kinpointer.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/kinpointer.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/kinglobs.o $(OBJDIR)/kinreader.o $(OBJDIR)/kinfnc.o src/models/kinwave/kinpointer.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/kinwave/kinpointer.f90 -o $@
 #------end KINWAVE_obj-------------------------------
 
@@ -528,7 +491,7 @@ $(OBJDIR)/ncbalance.o: $(CORE_obj) $(OBJDIR)/ncglobvars.o src/models/fluxLS/ncba
 $(OBJDIR)/ncconservative.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/ncboundary.o $(OBJDIR)/ncbalance.o src/models/fluxLS/ncconservative.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncconservative.f90 -o $@
 
-$(OBJDIR)/lsconstitutive.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncboundary.o $(OBJDIR)/nchydroflow.o src/models/fluxLS/lsconstitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/lsconstitutive.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/init_netcdf.o $(OBJDIR)/ncdispersion.o $(OBJDIR)/ncboundary.o $(OBJDIR)/nchydroflow.o $(OBJDIR)/ADE_globals.o src/models/fluxLS/lsconstitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/lsconstitutive.f90 -o $@
 
 
@@ -548,13 +511,13 @@ $(OBJDIR)/manage_pointers.o: $(CORE_obj) $(TOOLS_obj) $(FEMTOOLS_obj) $(MATHTOOL
 
 
 #-------begin DECOMPO_obj--------------------------------
-$(OBJDIR)/decomp_vars.o: $(PMAoo_obj) src/decompo/decomp_vars.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/decomp_vars.o: $(PMAoo_obj) $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o src/decompo/decomp_vars.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/decompo/decomp_vars.f90 -o $@
 
 $(OBJDIR)/decomposer.o: $(CORE_obj) $(TOOLS_obj) $(PMAoo_obj) $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomp_tools.o src/decompo/decomposer.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/decompo/decomposer.f90 -o $@
 
-$(OBJDIR)/decomp_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/decomp_vars.o src/decompo/decomp_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/decomp_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/decomp_vars.o $(OBJDIR)/geom_tools.o src/decompo/decomp_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/decompo/decomp_tools.f90 -o $@
 
 $(OBJDIR)/schwarz_dd.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/femmat.o $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/decomp_tools.o src/decompo/schwarz_dd.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
