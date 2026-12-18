@@ -126,12 +126,45 @@ MODEL_objs := $(RE_obj) $(BOUSSINESQ_obj) $(ADE_obj) $(REDUAL_obj) $(HEAT_obj) $
 
 ALL_objs := $(CORE_obj) $(TOOLS_obj) $(POINTERMAN_obj) $(MATHTOOLS_obj) $(FEMTOOLS_obj) $(DECOMPO_obj)  $(PMAoo_obj) $(MODEL_objs)
 
-# module dependencies from the use statements (tools/f90deps.sh), so that parallel builds (make -j) and
-# rebuilds after an interface change compile the modules in the right order
+# module dependencies from the use statements of the sources, so that parallel builds (make -j) and
+# rebuilds after an interface change compile the modules in the right order. The awk program below writes
+# a line "obj: dep" (a prerequisite without a recipe) for every module used by an object, only for the objects
+# built here (ALL_objs and main.o); the compile rules stay below.
 F90DEPS := $(BUILD)/f90deps.mk
 F90SRCS := $(shell find src -name '*.f90')
-$(F90DEPS): tools/f90deps.sh Makefile $(F90SRCS) | $(BUILD)
-	@sh tools/f90deps.sh $(OBJDIR) $(OBJDIR)/main.o $(ALL_objs) > $@
+
+define F90DEPS_AWK
+  function base(f) { sub(/.*\//, "", f); sub(/\.f90$$/, "", f); return objdir "/" f ".o" }
+  FNR == 1 { obj = base(FILENAME) }
+  {
+    line = tolower($$0)
+    gsub(/\r/, "", line)
+    sub(/!.*/, "", line)
+    if (line ~ /^[ \t]*module[ \t]+[a-z0-9_]+[ \t]*$$/) {
+      split(line, w, /[ \t]+/); name = (w[1] == "" ? w[3] : w[2])
+      if (name != "procedure") owner[name] = obj
+    } else if (line ~ /^[ \t]*use[ \t,]/) {
+      sub(/^[ \t]*use[ \t]*/, "", line)
+      sub(/^,[ \t]*(intrinsic|non_intrinsic)[ \t]*::[ \t]*/, "", line)
+      sub(/^::[ \t]*/, "", line)
+      split(line, w, /[ \t,]+/)
+      uses[obj, w[1]] = 1
+    }
+  }
+  END {
+    for (key in uses) {
+      split(key, p, SUBSEP)
+      o = p[1]; d = owner[p[2]]
+      if (d == "" || d == o) continue
+      if (index(objs, " " o " ") == 0 || index(objs, " " d " ") == 0) continue
+      print o ": " d
+    }
+  }
+endef
+export F90DEPS_AWK
+
+$(F90DEPS): Makefile $(F90SRCS) | $(BUILD)
+	@awk -v objdir="$(OBJDIR)" -v objs=" $(OBJDIR)/main.o $(ALL_objs) " "$$F90DEPS_AWK" $$(find src -name '*.f90' | sort) | sort -u > $@
 -include $(F90DEPS)
  
 #-----------------------------------------------------------------
