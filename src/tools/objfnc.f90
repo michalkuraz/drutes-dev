@@ -127,8 +127,7 @@ module objfnc
         case("P")
           if (.not. written) then
             call write_log("Maximal CPU time for evaluating your objective function has exceeded, &
-            DRUtES will now increase the Picard criterion from the previous value:", real1=iter_criterion, &
-            text2="for the new value", real2=objval%Picard_new)
+            DRUtES will now relax the Picard tolerances of all equations by the factor:", real1=objval%Picard_new)
             written=.true.
           end if
           
@@ -366,8 +365,8 @@ module objfnc
         end select
         
         if (objval%CPUlim_method=="P") then
-          msg="The new update for the Picard criterion defined in drutes.conf/inverse_modeling/objfnc.conf &
-                must be greater than the current Picard criterion defined in drutes.conf/global.conf &
+          msg="The factor relaxing the Picard tolerances defined in drutes.conf/inverse_modeling/objfnc.conf &
+                must be greater than 1 (the tolerances themselves are defined in the model configuration files), &
                 otherwise it is useless"
                 
           call fileread(objval%Picard_new, fileid, &

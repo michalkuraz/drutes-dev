@@ -137,7 +137,7 @@ module boussread
       
       call fileread(bouss_icond, fileid(5))
       
-      call readbcvals(unitW=fileid(5), struct=pde_loc%bc, dimen=2_ikind, &
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=fileid(5), struct=pde_loc%bc, dimen=2_ikind, &
 		      dirname="drutes.conf/boussinesq.conf/")
       
       

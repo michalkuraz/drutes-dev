@@ -274,7 +274,7 @@ module schwarz_dd2subcyc
         end do
 	
 	
-	if (error < iter_criterion) then
+	if (error < picard_tol_min()) then
 
 	  sub%time = sub%time + sub%time_step
 
@@ -342,7 +342,7 @@ module schwarz_dd2subcyc
 	    end if
 	    
 	    
-	    if (subdom%solved .and. abs(value-oldvalue) > iter_criterion) then
+	    if (subdom%solved .and. abs(value-oldvalue) > picard_tol_min()) then
 
 	      call set_solved(subdom, mode=-1)
 
@@ -435,7 +435,7 @@ module schwarz_dd2subcyc
 
           end do
 
-          if (loc_error > iter_criterion) then
+          if (loc_error > picard_tol_min()) then
 
             ddcoarse_mesh(j)%iter_count = ddcoarse_mesh(j)%iter_count + 1
 

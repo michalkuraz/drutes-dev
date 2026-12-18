@@ -214,7 +214,7 @@ module heat_reader
       call fileread(n, file_heat, ranges=(/1_ikind, nodes%kolik/),&
         errmsg=trim(msg))
 
-      call readbcvals(unitW=file_heat, struct=pde_loc%bc, dimen=n, &
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_heat, struct=pde_loc%bc, dimen=n, &
           dirname="drutes.conf/heat/")
           
           

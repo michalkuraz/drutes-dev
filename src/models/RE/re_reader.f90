@@ -295,7 +295,7 @@ module re_reader
       call fileread(n, file_waterm, ranges=(/1_ikind, huge(1_ikind)/), errmsg=msg)
       
 
-      call readbcvals(unitW=file_waterm, struct=pde_loc%bc, dimen=n, &
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_waterm, struct=pde_loc%bc, dimen=n, &
 		      dirname="drutes.conf/water.conf/")
 
 		      

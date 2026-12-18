@@ -209,7 +209,7 @@ module freeze_read_neq
       errmsg="at least one boundary must be specified (and no negative values here)")
       
 
-      call readbcvals(unitW=file_freeze, struct=pde(wat)%bc, dimen=n, &
+      call readbcvals(picard_tol=pde(wat)%picard_tol, unitW=file_freeze, struct=pde(wat)%bc, dimen=n, &
 		      dirname="drutes.conf/freeze/")
 
         do i=1, ubound(freeze_par,1)
@@ -237,7 +237,7 @@ module freeze_read_neq
        errmsg="at least one boundary must be specified (and no negative values here)")
       
 
-       call readbcvals(unitW=file_freeze, struct=pde(ice)%bc, dimen=n, &
+       call readbcvals(picard_tol=pde(ice)%picard_tol, unitW=file_freeze, struct=pde(ice)%bc, dimen=n, &
 		      dirname="drutes.conf/freeze/")
 		      
 	
@@ -330,7 +330,7 @@ module freeze_read_neq
       call fileread(n, file_freeze, ranges=(/1_ikind, nodes%kolik/),&
         errmsg=trim(msg))
       
-      call readbcvals(unitW=file_freeze, struct=pde(heat_proc)%bc, dimen=n, &
+      call readbcvals(picard_tol=pde(heat_proc)%picard_tol, unitW=file_freeze, struct=pde(heat_proc)%bc, dimen=n, &
           dirname="drutes.conf/freeze/")
       
       do i=lbound(pde(heat_proc)%bc,1), ubound(pde(heat_proc)%bc,1)

@@ -178,6 +178,10 @@ module pde_objs
     real(kind=rkind), dimension(:,:), allocatable :: psrc_node
     !> .false. if the model manages its boundary node IDs itself, then no boundary facets are built
     logical :: facet_bc = .true.
+    !> tolerance of the Picard method for this equation: the largest change of the solution (in its units)
+    !! between two iterations, max|x^{k+1} - x^k|, read from the model configuration file (the line before
+    !! the boundary conditions, readtools::readbcvals), -1 = not set
+    real(kind=rkind) :: picard_tol = -1
     ! Optional fixed active-element domain; absent for ordinary PDEs.
     logical, dimension(:), allocatable :: assembly_mask
     !> bc is allocated in read_inputs::readbcval
@@ -532,7 +536,7 @@ module pde_objs
 
   end interface
   
-  public :: getgradp1, getvalp1, do_nothing, barycentric, bc_series_record
+  public :: getgradp1, getvalp1, do_nothing, barycentric, bc_series_record, picard_tol_min
   private :: getvalp1loc
   
   !> .true. once the warning about the time past the last record of the boundary time series was written
@@ -1036,5 +1040,20 @@ module pde_objs
       end if
 
     end function bc_series_record
+
+
+    !> The smallest Picard tolerance of all equations times the global scale iter_criterion, an absolute
+    !! criterion for the domain decomposition solvers (src/decompo), which compare single changes.
+    function picard_tol_min() result(val)
+      use typy
+      use globals
+
+      !> min(pde(:)%picard_tol)*iter_criterion
+      real(kind=rkind) :: val
+
+
+      val = minval(pde(:)%picard_tol)*iter_criterion
+
+    end function picard_tol_min
     
 end module pde_objs

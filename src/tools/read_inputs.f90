@@ -80,6 +80,9 @@ module read_inputs
 
       integer(kind=ikind) :: i, j, n, ierr
       real(kind=rkind), dimension(3) :: tmp
+      !> test whether the time units line holds a number (old global.conf with the Picard tolerance)
+      integer :: ierr_tol
+      real(kind=rkind) :: tmp_tol
       character(len=4096) :: filename
       character(len=8192) :: msg
       character(len=256), dimension(13) :: probnames
@@ -179,10 +182,24 @@ module read_inputs
       errmsg="maximal number of iterations must be positive, greater than 1, &
 	      and smaller than the maximal number your computer can handle :)")
       
-      call fileread(iter_criterion, file_global, ranges=(/0.0_rkind, huge(0.0_rkind)/), &
-      errmsg="iteration criterion must be positive, and smaller than the maximal number your computer can handle :)")
-      
       call fileread(time_units, file_global)
+
+      ! global.conf written before December 2026 has the tolerance of the Picard method on this line, the time
+      ! units follow on the next one: a number here is that tolerance
+      read(unit=time_units, fmt=*, iostat=ierr_tol) tmp_tol
+
+      if (ierr_tol == 0) then
+
+        call file_error(file_global, "this global.conf still defines the tolerance of the Picard method (the &
+          &value reported above, after the maximum number of iterations), the time units were expected here. Since December &
+          &2026 the tolerance is defined for each equation separately, as the largest change of its solution &
+          &between two iterations (L-infinity norm, in the units of the solution), in the model configuration &
+          &file, on the line just before the boundary conditions (e.g. drutes.conf/water.conf/matrix.conf, &
+          &drutes.conf/heat/heat.conf, drutes.conf/ADE/contaminant.conf). Remove the tolerance from global.conf &
+          &and add it to the configuration file(s) of your model, see the files shipped with DRUtES, or run &
+          &tools/migrate_picard_tol.py on your drutes.conf directory.")
+
+      end if
       
       call fileread(init_dt, file_global, ranges=(/tiny(0.0_rkind), huge(0.0_rkind)/),&
       errmsg="initial time step must be positive, and smaller than the maximal number your computer can handle :)")

@@ -70,6 +70,8 @@ module femmat
       real(kind=rkind) :: lambda_l, lambda_h, tmpxx=0, maxtime=0, solver_start, solver_end, picard_old
       !> Picard change of the first iteration
       real(kind=rkind) :: picard_first
+      !> largest change of the solution of each equation in the current iteration (L-infinity norm)
+      real(kind=rkind), dimension(ubound(pde,1)) :: linf
       !> number of consecutive iterations with a growing Picard change
       integer(kind=ikind) :: picard_grows
       
@@ -149,14 +151,36 @@ module femmat
         ierr = 0
 		  
     
-        ! RMS change of the solution per unknown, in the units of the solution (scale free, independent
-        ! of the number of unknowns; the former norm2/N got looser as the mesh was refined)
-        error = norm2(pde_common%xvect(1:fin,2)-pde_common%xvect(1:fin,3))/sqrt(real(fin, rkind))
+        ! largest change of the solution of each equation (L-infinity norm, in the units of its solution)
+        ! scaled by the tolerance of that equation; converged when error <= iter_criterion (1 by default),
+        ! i.e. every equation is within its own tolerance (mixed units of coupled problems are not compared)
+        error = 0
+
+        do proc=1, ubound(pde,1)
+
+          linf(proc) = 0
+
+          do i=1, ubound(pde(proc)%permut,1)
+
+            k = pde(proc)%permut(i)
+
+            if (k > 0) then
+
+              linf(proc) = max(linf(proc), abs(pde_common%xvect(k,2) - pde_common%xvect(k,3)))
+
+            end if
+
+          end do
+
+          error = max(error, linf(proc)/pde(proc)%picard_tol)
+
+        end do
         
         
-        write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion:", error
+        write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion (max change/tolerance):", error
         
-        write(unit=file_picard, fmt=*) time, error
+        ! time, scaled criterion, largest change of each equation in its units
+        write(unit=file_picard, fmt=*) time, error, linf
    
         if (itcount == 1 .or. error <= iter_criterion) then
 

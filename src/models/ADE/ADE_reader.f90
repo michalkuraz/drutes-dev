@@ -236,7 +236,7 @@ module ADE_reader
       errmsg=trim(msg))
       
       
-      call readbcvals(unitW=file_contaminant, struct=pde_loc%bc, dimen=n, &
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_contaminant, struct=pde_loc%bc, dimen=n, &
         dirname="drutes.conf/ADE/")
       
       

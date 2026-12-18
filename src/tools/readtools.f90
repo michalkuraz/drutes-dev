@@ -24,6 +24,7 @@ module readtools
   private :: read_int, read_int_std, read_int_array, read_real,  read_real_array, read_char, read_char_array
   public :: comment, reverse_comment
   public :: readbcvals
+  public :: read_picard_tol
   public :: set_tensor
   public :: read_sep
 
@@ -1081,7 +1082,7 @@ module readtools
     end subroutine  set_tensor
 
 
-    subroutine readbcvals(unitW, struct, dimen, dirname, highest_boundary_id)
+    subroutine readbcvals(unitW, struct, dimen, dirname, highest_boundary_id, picard_tol)
       use typy
       use globals
       use global_objs
@@ -1099,6 +1100,8 @@ module readtools
       integer(kind=ikind), intent(in), optional :: highest_boundary_id
       !> directory name, where data with boundary condition are stored
       character(len=*), intent(in) :: dirname
+      !> optional: Picard tolerance of the equation, read from the line before the boundary records
+      real(kind=rkind), intent(out), optional :: picard_tol
       integer(kind=ikind) :: i, j, n
       character(len=3) :: ch
       character(len=1) :: y_file, y_cond
@@ -1108,6 +1111,8 @@ module readtools
       real(kind=rkind) :: tmp
       character(len=1024) :: msg
       real(kind=rkind), dimension(:), allocatable :: tester
+      !> the Picard tolerance read before the boundary records
+      real(kind=rkind), dimension(1) :: tol1
       
       
       if (.not. allocated(struct)) then
@@ -1138,6 +1143,14 @@ module readtools
         call file_error(unitW, trim(msg))
       end if
 
+
+      if (present(picard_tol)) then
+
+        call read_picard_tol(unitW, tol1)
+
+        picard_tol = tol1(1)
+
+      end if
 
       do i = lbound(struct,1), ubound(struct,1)
         call comment(unitW)
@@ -1271,6 +1284,94 @@ module readtools
       end do
 
     end subroutine readbcvals
+
+
+    !> Reads the tolerance(s) of the Picard method from the next non-comment line of a model configuration
+    !! file: exactly as many positive real values as the size of tol (one per equation), the largest change of
+    !! the solution between two iterations in the units of the solution. readbcvals reads it on the line just
+    !! before the boundary records; a boundary record there (a configuration file written before the tolerance
+    !! was moved from global.conf in December 2026) has more values and stops DRUtES with an explanation.
+    subroutine read_picard_tol(fileid, tol)
+      use typy
+
+      !> opened configuration file
+      integer, intent(in) :: fileid
+      !> tolerance(s) of the Picard method
+      real(kind=rkind), dimension(:), intent(out) :: tol
+
+      character(len=1024) :: line, msg
+      character(len=256) :: tokens(64)
+      integer :: ierr, ntok, pos, nl
+      integer(kind=ikind) :: i
+      logical :: ok
+
+
+      call comment(fileid)
+
+      read(unit=fileid, fmt="(a)", iostat=ierr) line
+
+      ntok = 0
+
+      if (ierr == 0) then
+
+        do
+
+          line = adjustl(line)
+
+          nl = len_trim(line)
+
+          if (nl == 0 .or. ntok == ubound(tokens,1)) EXIT
+
+          pos = scan(line(1:nl), " "//achar(9)//",")
+
+          if (pos == 0) pos = nl + 1
+
+          ntok = ntok + 1
+
+          tokens(ntok) = line(1:pos-1)
+
+          line = line(min(pos+1, len(line)):)
+
+        end do
+
+      end if
+
+      ok = (ierr == 0 .and. ntok == ubound(tol,1))
+
+      if (ok) then
+
+        do i=1, ubound(tol,1)
+
+          read(tokens(i), fmt=*, iostat=ierr) tol(i)
+
+          if (ierr /= 0) then
+
+            ok = .false.
+
+          else if (.not. (tol(i) > 0)) then
+
+            ok = .false.
+
+          end if
+
+        end do
+
+      end if
+
+      if (.not. ok) then
+
+        write(unit=msg, fmt="(a,i0,a)") "expected the tolerance of the Picard method (", ubound(tol,1), &
+          " positive value(s), one per equation: the largest change of the solution between two iterations in its &
+          &units, e.g. pressure head [m], temperature [K], concentration). Since December 2026 the tolerance is &
+          &defined in the model configuration files, on the line just before the boundary conditions, and no &
+          &longer in drutes.conf/global.conf. Add it before the line reported above, see the configuration files &
+          &shipped with DRUtES for an example, or run tools/migrate_picard_tol.py on your drutes.conf directory."
+
+        call file_error(fileid, trim(msg))
+
+      end if
+
+    end subroutine read_picard_tol
     
     
  

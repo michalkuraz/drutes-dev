@@ -57,6 +57,8 @@ module manage_pointers
       logical :: symetric
       !> estimated number of unknowns (nodes x PDEs), used by the automatic solver choice
       integer(kind=ikind) :: ndof_est
+      !> equation index in the check of the Picard tolerances
+      integer(kind=ikind) :: i_tol
       
       
 
@@ -184,6 +186,24 @@ module manage_pointers
       
       
       
+      ! every equation needs its tolerance of the Picard method (read by the model readers)
+      do i_tol=1, ubound(pde,1)
+
+        if (.not. (pde(i_tol)%picard_tol > 0)) then
+
+          print *, "the model did not define the tolerance of the Picard method for the equation: ", &
+                   cut(pde(i_tol)%problem_name(1))
+          print *, "exited from manage_pointers::set_pointers"
+
+          ERROR STOP
+
+        end if
+
+        call write_log("Picard tolerance (largest change between iterations) for "// &
+                       cut(pde(i_tol)%problem_name(1))//":", real1=pde(i_tol)%picard_tol)
+
+      end do
+
       ndof_est = nodes%kolik*ubound(pde,1)
       
       if (cut(solver_name) == "auto") then

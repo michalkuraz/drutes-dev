@@ -323,7 +323,7 @@ module Re_dual_reader
         ERROR STOP
       end if 
       
-      call readbcvals(unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
 
       close(file_bc)
       
@@ -375,7 +375,7 @@ module Re_dual_reader
         ERROR STOP
       end if 
       
-      call readbcvals(unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
+      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
 
       close(file_bc)
       

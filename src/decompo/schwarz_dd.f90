@@ -237,7 +237,7 @@ module schwarz_dd
               subdomain(i)%itcount = itcount
 
 	      
-              if (error <= iter_criterion .and. norm2(resvct(subdomain(i)%permut(1:subfin))) < inner_criterion) then 
+              if (error <= picard_tol_min() .and. norm2(resvct(subdomain(i)%permut(1:subfin))) < inner_criterion) then 
 
                 subdomain(i)%solved = .true.
                 subdomain(i)%time  = subdomain(i)%time + subdomain(i)%time_step
@@ -402,7 +402,7 @@ module schwarz_dd
 
           end do
 
-          if (loc_error > iter_criterion) then
+          if (loc_error > picard_tol_min()) then
 
             ddcoarse_mesh(j)%iter_count = ddcoarse_mesh(j)%iter_count + 1
 

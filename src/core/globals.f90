@@ -65,8 +65,11 @@ logical :: printedk
   integer(kind=ikind), public :: max_itcount
   !> current iteration count
   integer(kind=ikind), public :: itcount
-  !> Picard iteration threshold value
-  real(kind=rkind), public :: iter_criterion
+  !> scale of the Picard tolerances (dimensionless): the iteration has converged when
+  !! max over the equations of max|x^{k+1} - x^k|/pde%picard_tol <= iter_criterion; 1 by default, the tolerances
+  !! themselves are defined in the model configuration files; set to huge() by fem::exitme (semi-explicit run)
+  !! and relaxed by the inverse modeling CPU limit (objfnc)
+  real(kind=rkind), public :: iter_criterion = 1
   !> an intial dt
   real(kind=rkind), public :: init_dt
   !>  simulation end time

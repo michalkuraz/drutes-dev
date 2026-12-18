@@ -708,7 +708,7 @@ contains
     implicit none
     integer(kind=ikind), intent(in) :: fileconf
 
-    call readbcvals(unitW=int(fileconf), struct=pde(1)%bc, dimen=addedbc - 100_ikind, &
+    call readbcvals(picard_tol=pde(1)%picard_tol, unitW=int(fileconf), struct=pde(1)%bc, dimen=addedbc - 100_ikind, &
                     dirname="drutes.conf/netcdf/", highest_boundary_id=addedbc)
 
   end subroutine read_adenc_boundaries

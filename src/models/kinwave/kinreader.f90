@@ -234,6 +234,8 @@ module kinreader
       real(kind=rkind) :: tmp
       real(kind=rkind), dimension(:), allocatable :: tmp_array
       real(kind=rkind), dimension(:), allocatable :: pts, distance
+      !> Picard tolerances read from kinwave.conf
+      real(kind=rkind), dimension(:), allocatable :: tols
       character(len=7), dimension(2) :: infnames
       character(len=4) :: usefile
       
@@ -371,6 +373,16 @@ module kinreader
       call fileread(icond_file, errmsg="set y/n for your initial condition input method  &
                   (n=use separate file with node wise defined values (drutes.conf/kinwave/initcond, y=define it for each material &
                   in drutes.conf/kinwave/kinwave.conf)", fileid=file_kinematix)
+
+      ! tolerances of the Picard method, one per equation (water depth [m], and the solute concentration
+      ! if solutes are transported)
+      allocate(tols(ubound(pde,1)))
+
+      call read_picard_tol(file_kinematix, tols)
+
+      pde(:)%picard_tol = tols
+
+      deallocate(tols)
                 
 
       if (with_solutes) then

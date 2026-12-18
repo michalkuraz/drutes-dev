@@ -9,6 +9,12 @@
 #set initial condition (constant for all)
 1.0
 
+# tolerance of the Picard method for this equation: the largest change of the solution between two
+# iterations (L-infinity norm) in the units of the solution, e.g. [m] for the pressure head,
+# [K] for the temperature, concentration units for solutes
+0.01
+
+
 
 ##################################################################
 #################### bc description ##############################
