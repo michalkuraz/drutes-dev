@@ -414,6 +414,10 @@ module geom_tools
   
   end function get_normals2D
   
+  !> Inward unit normal of the boundary facet bcpts of element el_id (pointing into the domain, towards
+  !! the opposite vertex bcpts%extpt) in any dimension. get_normals2D and get_normals3D return the outward
+  !! normal, so it is reversed here; before, 2D and 3D returned the outward normal while 1D returned the
+  !! inward one, which reversed the boundary fluxes built from it (re_neumann_bc, REevap evaporation).
   subroutine get_normals(el_id, bcpts, nvect) 
 
     use typy
@@ -452,13 +456,13 @@ module geom_tools
 
       case(2)
 
-        nvect = get_normals2D(nodes%data(elements%data(el_id,bcpts%border(1)),:), &
+        nvect = -get_normals2D(nodes%data(elements%data(el_id,bcpts%border(1)),:), &
                 										  nodes%data(elements%data(el_id,bcpts%border(2)),:), &
                 										  nodes%data(elements%data(el_id,bcpts%extpt),:) )
                                       
       case(3)
 
-        nvect = get_normals3D(nodes%data(elements%data(el_id,bcpts%border(1)),:), &
+        nvect = -get_normals3D(nodes%data(elements%data(el_id,bcpts%border(1)),:), &
                       nodes%data(elements%data(el_id,bcpts%border(2)),:), &
                       nodes%data(elements%data(el_id,bcpts%border(3)),:), &
                       nodes%data(elements%data(el_id,bcpts%extpt),:) )

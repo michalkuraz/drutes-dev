@@ -90,8 +90,7 @@ module read_inputs
        write(msg, *) "Incorrect option for problem type, the available options are:", new_line("a"),  new_line("a"), new_line("a"),&
         "   RE = Richards equation, primary solution is total hydraulic head H",&
         new_line("a"), new_line("a"),  &
-        "   REstd = Richards equation, primary solution is pressure head h, use for homogeneous porous media only, & 
-            and for EXPERIMENTAL purposes ONLY! , otherwise set RE", &
+        "   REstd = Richards equation, primary solution is pressure head h, DISABLED, use RE", &
         new_line("a"), new_line("a"),  &
         "   boussi = Boussinesq equation for sloping land (1877)", &
         new_line("a"),  new_line("a"), &
@@ -132,6 +131,16 @@ module read_inputs
       
 	
       call fileread(drutes_config%name, file_global, trim(msg), options=probnames)
+
+      ! the pressure head form of the Richards equation is disabled: its Neumann condition
+      ! (re_constitutive::re_neumann_bc) does not deliver the prescribed flux, use RE (total hydraulic head form)
+      if (cut(drutes_config%name) == "REstd") then
+
+        call file_error(file_global, "The model REstd (Richards equation in pressure head form) is disabled, &
+                        &its Neumann boundary condition does not deliver the prescribed flux. &
+                        &Use RE (Richards equation in total hydraulic head form) instead.")
+
+      end if
 
       call fileread(dimensions, file_global, options=(/"1 ","2 ","2r","3 "/))
       

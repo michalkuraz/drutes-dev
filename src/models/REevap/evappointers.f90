@@ -110,12 +110,16 @@ module evappointers
       do i=lbound(pde(heat_ord)%bc,1), ubound(pde(heat_ord)%bc,1)
         if (pde(heat_ord)%bc(i)%code == 3) then
           pde(heat_ord)%bc(i)%value_fnc => ebalance_flux
+          ! energy balance with the heat of the infiltrating rainfall, a Robin condition (evapbc4heat::ebalance_flux)
+          pde(heat_ord)%bc(i)%robin = .true.
         end if
       end do
       
       do i=lbound(pde(re_ord)%bc,1), ubound(pde(re_ord)%bc,1)
         if (pde(re_ord)%bc(i)%code == 5) then
           pde(re_ord)%bc(i)%value_fnc => evaporation_bcflux
+          ! rainfall and evaporation, a Robin condition in the total head (evapbc4heat::evaporation_bcflux)
+          pde(re_ord)%bc(i)%robin = .true.
         end if
       end do   
           

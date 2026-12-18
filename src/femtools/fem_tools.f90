@@ -130,7 +130,7 @@ module fem_tools
               j = elements%data(el_id, facend(1))
               savededge = nodes%edge(j)
               nodes%edge(j) = m
-              call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id, facend(1), valarray=robin)
+              call pde(iproc+1)%bc(m)%value_fnc(pde(iproc+1), el_id, facend(1), valarray=robin, bcpts=bcpts)
               nodes%edge(j) = savededge
               call add_robin_facet(el_id, kk, iproc*limits, robin)
               cycle

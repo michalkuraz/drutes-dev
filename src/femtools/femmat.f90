@@ -464,7 +464,7 @@ module femmat
                 nd = elements%data(i, facend(1))
                 savededge = nodes%edge(nd)
                 nodes%edge(nd) = m
-                call pde(proc)%bc(m)%value_fnc(pde(proc), i, facend(1), valarray=robin)
+                call pde(proc)%bc(m)%value_fnc(pde(proc), i, facend(1), valarray=robin, bcpts=bcpts)
                 nodes%edge(nd) = savededge
                 coef(1:D) = robin(1)
                 call facet_mass_matrix(i, kk, coef(1:D), mrob(1:D+1, 1:D+1))

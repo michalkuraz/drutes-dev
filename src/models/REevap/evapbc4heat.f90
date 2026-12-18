@@ -14,7 +14,7 @@
 
 
 module evapbc4heat
-  private :: RNterm, Hterm, Eterm, albedo_fnc, getmeteopos, resH
+  private :: RNterm, Hterm, Eterm, Eterm_dh, albedo_fnc, getmeteopos, resH, rain_now, ebalance_node, ebalance_write
   public :: ebalance_flux, evaporation_bcflux
   
   contains
@@ -205,240 +205,603 @@ module evapbc4heat
       
     end function Eterm
     
-    subroutine ebalance_flux(pde_loc, el_id, node_order, value, code, array, bcpts) 
+    !> Rainfall rate [m.s-1] at the current time from drutes.conf/evaporation/rain.in
+    !! (piecewise constant, the value of the record that starts the interval).
+    function rain_now() result(rain)
       use typy
       use globals
-      use global_objs
-      use pde_objs
-      use debug_tools
-      use evap_heat_constitutive
-      use printtools
       use evapglob
-      use evap_RE_constitutive
-      
-      class(pde_str), intent(in) :: pde_loc
-      integer(kind=ikind), intent(in)  :: el_id, node_order
-      real(kind=rkind), intent(out), optional    :: value
-      integer(kind=ikind), intent(out), optional :: code
-      !> unused for this model (implementation for Robin boundary)
-      real(kind=rkind), dimension(:), intent(out), optional :: array
-      real(kind=rkind), save :: time4wright
-      type(bcpts_str), intent(in), optional :: bcpts
-      
-      integer(kind=ikind) :: layer, nodeid, i, pos
-      type(integpnt_str) :: quadpnt_loc
-      
-      integer, save :: outfile
-      integer :: ierr, D
-      logical, save :: opened=.false., header_written = .false.
-      logical, dimension(:), allocatable, save :: nodesmarker
-      character(len=1), dimension(3) :: xyz = (/"x", "z", "y"/)
-      integer(kind=ikind), save :: bc_nds = 0
-      real(kind=rkind), dimension(:,:), allocatable, save :: ebalance_vals
-      real(kind=rkind) :: R, H, LE, rain, E, G
-      logical :: raining
-      
-      D = drutes_config%dimen
-      
-      if (.not. allocated(nodesmarker)) then
-        allocate(nodesmarker(nodes%kolik))
-        nodesmarker = .false.
-      end if
+
+      real(kind=rkind) :: rain
+
+      integer(kind=ikind) :: i
+
 
       rain = 0
+
       if (ubound(evap4rain,1) > 0) then
-        if (ubound(evap4rain,1) > 0) then
-          do i=evap4rain_pos, ubound(evap4rain,1)
-            if (i>1) then
-              if (evap4rain(i-1,1) < time .and. evap4rain(i,1) >= time) then
-                rain=evap4rain(i-1,2)
-                evap4rain_pos = i-1
-                EXIT
-              end if
-            else
-              if (time <= evap4rain(i,1)) then
-                rain = evap4rain(i,2)
-              end if
+
+        do i=evap4rain_pos, ubound(evap4rain,1)
+
+          if (i>1) then
+
+            if (evap4rain(i-1,1) < time .and. evap4rain(i,1) >= time) then
+
+              rain=evap4rain(i-1,2)
+
+              evap4rain_pos = i-1
+
+              EXIT
+
             end if
-          end do
-        end if
-      end if
 
-      if (rain > 10*epsilon(rain)) then
-        raining = .true.
-      else
-        raining = .false.
-      end if
+          else
 
-      
-      if (present(code)) then
+            if (time <= evap4rain(i,1)) then
 
-        if (raining .and. rainfall_step == "hrs") then
-          code = 4
-        else
-          code = 2
-        end if
-        
-        if (.not. opened) then
-          open(newunit=outfile, file="out/ebalance.out", status="replace", action="write", iostat=ierr)
-          if (ierr /=0) then
-            print *, "error opening file out/ebalance.out"
-            ERROR STOP
-          end if
-          call print_logo(outfile)
-          write(unit=outfile, fmt=*) "#----------------------------------------------------------------------------"
-          write(unit=outfile, fmt=*) "#----------------------------------------------------------------------------"
-          write(unit=outfile, fmt=*) "# node id                  | coordinates: ", xyz(1:D)
-          write(unit=outfile, fmt=*) "#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - "
-          opened = .true.
-        end if
-        nodeid = elements%data(el_id, node_order)
-        if (.not. nodesmarker(nodeid)) then
-          write(unit=outfile, fmt=*) "#", nodeid, nodes%data(nodeid,:)
-          nodesmarker(nodeid) = .true.
-          bc_nds = bc_nds + 1
-        end if
-      end if
-      
-      
-      if (present(value)) then
-        if (.not. allocated(ebalance_vals)) allocate(ebalance_vals(bc_nds,5))
-        
-        if (.not. raining) then
-          if (time > epsilon(time) .and. itcount == 1 .and. bc_nds == 1) then
-            if (.not. header_written) then
-              write(unit=outfile, fmt=*) "#----------------------------------------------------------------------------------------"
-              write(unit=outfile, fmt=*) "#----------------------------------------------------------------------------------------"
-              write(unit=outfile, fmt=*) "#time             R               H                 LE               E                 G "
-              write(unit=outfile, fmt=*) "#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
-              header_written = .true.
+              rain = evap4rain(i,2)
+
             end if
-            i = 1
-            if (iter_succesfull) write(unit=outfile, fmt=*) time4wright, (/ ( ebalance_vals(i,:), i=1, ubound(ebalance_vals,1) ) /)
+
           end if
-          
-          quadpnt_loc%column = 2
-          quadpnt_loc%type_pnt = ndpt
-          quadpnt_loc%order = elements%data(el_id, node_order)
-          layer = elements%material(el_id)
-          R = Rnterm(quadpnt_loc, layer)
-          H = Hterm(quadpnt_loc)
-          E = Eterm(quadpnt_loc, layer)
-          LE = latentheat(quadpnt_loc)*E*dens_liquid(quadpnt_loc)
-          G = R - H + LE
-          ebalance_vals(bc_nds,1) = R
-          ebalance_vals(bc_nds,2) = H
-          ebalance_vals(bc_nds,3) = LE
-          ebalance_vals(bc_nds,4) = E
-          ebalance_vals(bc_nds,5) = G
-          time4wright = time
-          value = R - H + LE
-        else 
-          pos = getmeteopos()
-          value = meteo4evap(pos)%T_air
-        end if
+
+        end do
+
       end if
-      
-    
-    end subroutine ebalance_flux
-    
-    
-    
-    
-    subroutine evaporation_bcflux(pde_loc, el_id, node_order, value, code, array, bcpts) 
+
+    end function rain_now
+
+
+    !> Surface energy balance terms at a boundary node: vals = R, H, LE, E, G = R - H + LE,
+    !! infiltrating rainfall [m.s-1], the surface temperature T_s, the transfer coefficients of the
+    !! sensible heat alpha_H = C_air/r_H and of the longwave emission alpha_LW = 4 eps_s sigma T_s^3
+    !! [W.m-2.K-1] and the explicit part of the flux q_0 = R + LE + alpha_LW (T_s - T_air), see ebalance_flux.
+    !! The rainfall infiltrates unless the surface is ponded (h >= h_crit_high), the same rule as
+    !! evaporation_bcflux.
+    subroutine ebalance_node(el_id, node_order, rain, vals)
       use typy
       use globals
       use global_objs
       use pde_objs
-      use debug_tools
       use evap_heat_constitutive
-      use evap_RE_constitutive
       use evapglob
-      use printtools
-      use geom_tools
+      use evap_RE_constitutive
       use re_globals
+      use re_constitutive, only: vangen
+
+      !> element id
+      integer(kind=ikind), intent(in) :: el_id
+      !> local order of the node in the element
+      integer(kind=ikind), intent(in) :: node_order
+      !> rainfall rate [m.s-1]
+      real(kind=rkind), intent(in) :: rain
+      !> R, H, LE, E, G, infiltrating rainfall, T_s, alpha_H, alpha_LW, q_0
+      real(kind=rkind), dimension(:), intent(out) :: vals
+
+      type(integpnt_str) :: quadpnt_loc
+      integer(kind=ikind) :: layer, pos
+      real(kind=rkind) :: h, eps_s, T_air
+      real(kind=rkind), parameter :: sigm = 5.67e-8
+
+
+      layer = elements%material(el_id)
+
+      quadpnt_loc%column = 2
+
+      quadpnt_loc%type_pnt = ndpt
+
+      quadpnt_loc%order = elements%data(el_id, node_order)
+
+      vals(1) = Rnterm(quadpnt_loc, layer)
+
+      vals(2) = Hterm(quadpnt_loc)
+
+      vals(4) = Eterm(quadpnt_loc, layer)
+
+      vals(3) = latentheat(quadpnt_loc)*vals(4)*dens_liquid(quadpnt_loc)
+
+      vals(5) = vals(1) - vals(2) + vals(3)
+
+      vals(7) = pde(heat_ord)%getval(quadpnt_loc)
+
+      pos = getmeteopos()
+
+      T_air = meteo4evap(pos)%T_air
+
+      vals(8) = C_air/resH()
+
+      ! emissivity of the surface as in RNterm
+      eps_s = min(0.9 + 0.18*vangen(pde(re_ord), layer, quadpnt_loc), 1.0_rkind)
+
+      vals(9) = 4*eps_s*sigm*T2kelv(vals(7))**3
+
+      vals(10) = vals(1) + vals(3) + vals(9)*(vals(7) - T_air)
+
+      quadpnt_loc%column = 1
+
+      quadpnt_loc%preproc = .true.
+
+      h = pde(re_ord)%getval(quadpnt_loc)
+
+      if (h < h_crit_high) then
+
+        vals(6) = rain
+
+      else
+
+        vals(6) = 0
+
+      end if
+
+    end subroutine ebalance_node
+
+
+    !> Heat flux through the boundary with the surface energy balance, a Robin condition
+    !! (see fem_tools::add_robin_facet), inflow heat flux [W.m-2]:
+    !!
+    !!   q = G + rho_w c_w q_inf (T_air - T_s),   G = R - H + LE,
+    !!
+    !! The sensible heat H = alpha_H (T_s - T_air) and the linearised longwave emission
+    !! R(T_s) = R(T_k) - alpha_LW (T_s - T_k), T_k the current iterate, are treated implicitly:
+    !!
+    !!   q = (alpha_r + alpha_H + alpha_LW) (T_air - T_s) + q_0,   q_0 = R(T_k) + LE + alpha_LW (T_k - T_air),
+    !!
+    !! at convergence (T_s = T_k) this is exactly G + rho_w c_w q_inf (T_air - T_s). Treating G as a known
+    !! flux (lagged in T_s) made the Picard iteration unstable in 2D when the surface wets.
+    !!
+    !! the second term is the heat of the infiltrating rainfall q_inf [m.s-1] that enters at the air
+    !! temperature (the convection term of the heat equation is in advective form and carries the
+    !! infiltrating water at the surface temperature T_s, so this term is not counted twice).
+    !! valarray = (alpha, u_ext, q_0) = (alpha_r + alpha_H + alpha_LW, T_air, q_0), alpha_r = rho_w c_w q_inf.
+    !!
+    !! The coefficients are the means of the nodal values over the boundary facet (bcpts), constant on
+    !! the facet as the Robin facet integration requires. The terms are written into out/ebalance.out as
+    !! integrals over the whole boundary with this condition (see ebalance_write).
+    subroutine ebalance_flux(pde_loc, el_id, node_order, value, code, valarray, bcpts) 
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use evapglob
+      use evap_RE_constitutive
       
+      !> pde object (heat equation)
       class(pde_str), intent(in) :: pde_loc
-      integer(kind=ikind), intent(in)  :: el_id, node_order
+      !> element id
+      integer(kind=ikind), intent(in)  :: el_id
+      !> local order of the node in the element
+      integer(kind=ikind), intent(in)  :: node_order
+      !> external temperature (air temperature), as dummy_procs::robin_bc
       real(kind=rkind), intent(out), optional    :: value
+      !> boundary type: 5 - Robin
       integer(kind=ikind), intent(out), optional :: code
-      !> unused for this model (implementation for Robin boundary)
-      real(kind=rkind), dimension(:), intent(out), optional :: array
+      !> Robin coefficients: alpha [W.m-2.K-1], u_ext = T_air, q_0 = G [W.m-2]
+      real(kind=rkind), dimension(:), intent(out), optional :: valarray
+      !> boundary facet of the element (local orders of its nodes and the opposite vertex)
       type(bcpts_str), intent(in), optional :: bcpts
       
-      
-      real(kind=rkind), dimension(3,3) :: K
-      real(kind=rkind), dimension(3) :: gravflux, bcflux
-      real(kind=rkind), dimension(:), allocatable, save :: nvectin
-
-      real(kind=rkind)::  bcval, rain, h, theta, evap
-      integer(kind=ikind) :: layer, nodeid, D, i
+      integer(kind=ikind) :: i, pos, D
+      real(kind=rkind) :: rain, T_air, alpha
+      real(kind=rkind), dimension(10) :: vals, fvals
       type(integpnt_str) :: quadpnt_loc
-
       
-      layer = elements%material(el_id)
+      
+      D = drutes_config%dimen
+
+      if (present(code)) then
+
+        code = 5
+
+      end if
+
+      if (.not. (present(value) .or. present(valarray))) RETURN
+
+      pos = getmeteopos()
+
+      T_air = meteo4evap(pos)%T_air
+
+      if (present(value)) then
+
+        value = T_air
+
+      end if
+
+      if (.not. present(valarray)) RETURN
+
+      rain = rain_now()
+
+      fvals = 0
+
+      if (present(bcpts)) then
+
+        do i=1, D
+
+          call ebalance_node(el_id, bcpts%border(i), rain, vals)
+
+          fvals = fvals + vals/D
+
+        end do
+
+      else
+
+        call ebalance_node(el_id, node_order, rain, fvals)
+
+      end if
+
+      quadpnt_loc%column = 2
+
+      quadpnt_loc%type_pnt = ndpt
+
+      quadpnt_loc%order = elements%data(el_id, node_order)
+
+      alpha = C_liq*dens_liquid(quadpnt_loc)*fvals(6)
+
+      valarray = 0
+
+      valarray(1) = alpha + fvals(8) + fvals(9)
+
+      valarray(2) = T_air
+
+      valarray(3) = fvals(10)
+
+      if (present(bcpts)) then
+
+        call ebalance_write(pde_loc, el_id, bcpts%extpt, fvals, alpha*(T_air - fvals(7)))
+
+      end if
+    
+    end subroutine ebalance_flux
+
+
+    !> out/ebalance.out: integrals over the boundary with the energy balance condition of
+    !! R, H, LE, E, G, the rainfall heat rho_w c_w q_inf (T_air - T_s) and the total heat flux into
+    !! the soil G + rainfall heat; sum over the boundary facets of the facet mean times the facet
+    !! measure. Units: heat [W.m-2 . m^(D-1)], E [m.s-1 . m^(D-1)]; in 1D the facet measure is 1 and the
+    !! integrals are the point values.
+    !! The facet values are overwritten at each evaluation, a record is written at the first evaluation
+    !! of an accepted time step and holds the values of the last evaluation of the previous step.
+    subroutine ebalance_write(pde_loc, el_id, kk, fvals, qrain)
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use printtools
+      use geom_tools, only: facet_measure
+
+      !> pde object (heat equation)
+      class(pde_str), intent(in) :: pde_loc
+      !> element id
+      integer(kind=ikind), intent(in) :: el_id
+      !> facet of the element (opposite local vertex kk)
+      integer(kind=ikind), intent(in) :: kk
+      !> facet means of R, H, LE, E, G, infiltrating rainfall, T_s
+      real(kind=rkind), dimension(:), intent(in) :: fvals
+      !> rainfall heat on the facet [W.m-2]
+      real(kind=rkind), intent(in) :: qrain
+
+      !> output file out/ebalance.out
+      integer, save :: outfile
+      !> time of the last evaluation
+      real(kind=rkind), save :: time4write = -huge(1.0_rkind)
+      !> index of a boundary facet with this condition, (element, facet), 0 elsewhere
+      integer(kind=ikind), dimension(:,:), allocatable, save :: fidx
+      !> facet values R, H, LE, E, G, rainfall heat, total heat; facet measures
+      real(kind=rkind), dimension(:,:), allocatable, save :: facetvals
+      real(kind=rkind), dimension(:), allocatable, save :: fmeasure
+
+      integer(kind=ikind) :: e, k, m, nf, i, D
+      integer :: ierr
+      real(kind=rkind), dimension(7) :: integ
+
+
+      D = drutes_config%dimen
+
+      if (.not. allocated(fidx)) then
+
+        allocate(fidx(elements%kolik, D+1))
+
+        fidx = 0
+
+        nf = 0
+
+        do e=1, elements%kolik
+
+          do k=1, D+1
+
+            m = elements%bfaceid(e,k)
+
+            if (m < lbound(pde_loc%bc,1) .or. m > ubound(pde_loc%bc,1)) cycle
+
+            if (elements%bfacedup(e,k)) cycle
+
+            if (pde_loc%bc(m)%code /= 3) cycle
+
+            nf = nf + 1
+
+            fidx(e,k) = nf
+
+          end do
+
+        end do
+
+        allocate(facetvals(nf, 7))
+
+        allocate(fmeasure(nf))
+
+        facetvals = 0
+
+        do e=1, elements%kolik
+
+          do k=1, D+1
+
+            if (fidx(e,k) > 0) fmeasure(fidx(e,k)) = facet_measure(e, k)
+
+          end do
+
+        end do
+
+        open(newunit=outfile, file="out/ebalance.out", status="replace", action="write", iostat=ierr)
+
+        if (ierr /=0) then
+
+          print *, "error opening file out/ebalance.out"
+
+          ERROR STOP
+
+        end if
+
+        call print_logo(outfile)
+
+        write(unit=outfile, fmt=*) "#-----------------------------------------------------------------------------------------"
+
+        write(unit=outfile, fmt=*) "# integrals over the boundary with the energy balance condition"
+
+        write(unit=outfile, fmt=*) "# number of boundary facets:", nf, " boundary measure [m^(D-1)]:", sum(fmeasure)
+
+        write(unit=outfile, fmt=*) "# heat [W.m-2 . m^(D-1)], E [m.s-1 . m^(D-1)], D = ", D, &
+                                   "; mean = integral / boundary measure"
+
+        write(unit=outfile, fmt=*) "# Q_rain = rho_w c_w q_inf (T_air - T_s), heat of the infiltrating rainfall"
+
+        write(unit=outfile, fmt=*) "# Q_soil = G + Q_rain, total heat flux into the soil (positive = inflow)"
+
+        write(unit=outfile, fmt=*) "#-----------------------------------------------------------------------------------------"
+
+        write(unit=outfile, fmt=*) "#time      R      H      LE      E      G = R - H + LE      Q_rain      Q_soil"
+
+        write(unit=outfile, fmt=*) "#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -"
+
+      end if
+
+      ! a new accepted time step: write the integrals of the previous one
+      ! (the tolerance skips the re-evaluation of the accepted step, femmat::bcflux_conservative,
+      !  whose time differs from the step time by round-off)
+      if (itcount == 1 .and. time > time4write + 100*epsilon(time)*abs(time) .and. &
+          time4write > epsilon(time) .and. iter_succesfull) then
+
+        do i=1, 7
+
+          integ(i) = dot_product(fmeasure, facetvals(:,i))
+
+        end do
+
+        write(unit=outfile, fmt=*) time4write, integ
+
+      end if
+
+      if (fidx(el_id, kk) > 0) then
+
+        facetvals(fidx(el_id, kk), 1:5) = fvals(1:5)
+
+        facetvals(fidx(el_id, kk), 6) = qrain
+
+        facetvals(fidx(el_id, kk), 7) = fvals(5) + qrain
+
+        time4write = time
+
+      end if
+
+    end subroutine ebalance_write
+    
+    
+    
+    
+    !> Derivative of the evaporation rate Eterm with respect to the pressure head, dE/dh [s-1].
+    !!
+    !!   E = (rho_sv(T_air) RH_air - rho_sv(T_s) RH_s(h)) / ((r_H + r_s(theta(h))) rho_w),   E <= 0,
+    !!
+    !!   dE/dh = - rho_sv(T_s) dRH_s/dh / ((r_H + r_s) rho_w) - E dr_s/dh / (r_H + r_s),
+    !!
+    !! with RH_s = exp(h M g/(R T)) (Kelvin), dRH_s/dh = RH_s M g/(R T) (0 for h >= 0), and
+    !! r_s = 10 exp(C_r (theta_lim - theta)), dr_s/dh = -C_r r_s C(h), C(h) = dtheta/dh.
+    !! dE/dh <= 0 (evaporation, negative inflow, grows with a wetter surface); 0 where E is clipped to 0.
+    function Eterm_dh(quadpnt, layer) result(dEdh)
+      use typy
+      use global_objs
+      use re_constitutive
+      use evap_RE_constitutive
+      use pde_objs
+      use evapglob
+
+      !> integration point (node) at the boundary
+      type(integpnt_str), intent(in) :: quadpnt
+      !> material id
+      integer(kind=ikind), intent(in) :: layer
+      !> dE/dh [s-1]
+      real(kind=rkind) :: dEdh
+
+      type(integpnt_str) :: quadpnt_loc
+      real(kind=rkind) :: E, theta, rs, rH, T, h, dRH, drs, C
+
+
+      E = Eterm(quadpnt, layer)
+
+      if (E >= 0) then
+
+        dEdh = 0
+
+        RETURN
+
+      end if
+
+      quadpnt_loc = quadpnt
+
+      quadpnt_loc%preproc = .true.
+
+      theta = vangen(pde(re_ord), layer, quadpnt_loc)
+
+      rs = 10*exp(surf_resis%Cr*(surf_resis%th_lim - theta))
+
+      rH = resH()
+
+      T = T2kelv(pde(heat_ord)%getval(quadpnt_loc))
+
+      h = pde(re_ord)%getval(quadpnt_loc)
+
+      if (h >= 0) then
+
+        dRH = 0
+
+      else
+
+        dRH = relhumid(quadpnt_loc)*MolWat*gravity/(R_gas*T)
+
+      end if
+
+      C = vangen_elast(pde(re_ord), layer, quadpnt_loc)
+
+      drs = -surf_resis%Cr*rs*C
+
+      dEdh = -dens_satvap(quadpnt_loc)*dRH/((rH + rs)*dens_liquid(quadpnt_loc)) - E*drs/(rH + rs)
+
+    end function Eterm_dh
+
+
+    !> Water flux through the atmospheric boundary of REevap, a Robin condition in the total head H
+    !! (see fem_tools::add_robin_facet), inflow flux [m.s-1]:
+    !!
+    !!   q = q_inf + E(h),   E(h) ~ E(h_k) + dE/dh (h - h_k) = E(h_k) + alpha_E (H_k - H),
+    !!
+    !! alpha_E = -dE/dh >= 0 (Eterm_dh), h_k, H_k the current iterate; valarray = (alpha, u_ext, q_0) =
+    !! (alpha_E, H_k, q_inf + E(h_k)). At convergence the flux is exactly q_inf + E(h). The evaporation
+    !! decreases smoothly as the surface dries (surface resistance r_s(theta), Kelvin humidity RH_s(h)), no
+    !! cut-off (h_crit_low) is used; E is the same as in the heat balance (ebalance_flux, LE).
+    !! The rainfall q_inf infiltrates unless the surface was ponded at the previous time level
+    !! (h >= h_crit_high).
+    !! The coefficients are the means of the nodal values over the boundary facet (bcpts).
+    subroutine evaporation_bcflux(pde_loc, el_id, node_order, value, code, valarray, bcpts) 
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use evap_RE_constitutive
+      use evapglob
+      use re_globals
+      
+      !> pde object (Richards equation, total head)
+      class(pde_str), intent(in) :: pde_loc
+      !> element id
+      integer(kind=ikind), intent(in)  :: el_id
+      !> local order of the node in the element
+      integer(kind=ikind), intent(in)  :: node_order
+      !> inflow flux at the current iterate q_inf + E(h_k) [m.s-1]
+      real(kind=rkind), intent(out), optional    :: value
+      !> boundary type: 5 - Robin
+      integer(kind=ikind), intent(out), optional :: code
+      !> Robin coefficients: alpha_E [s-1], u_ext = H_k [m], q_0 = q_inf + E(h_k) [m.s-1]
+      real(kind=rkind), dimension(:), intent(out), optional :: valarray
+      !> boundary facet of the element (local orders of its nodes and the opposite vertex)
+      type(bcpts_str), intent(in), optional :: bcpts
+      
+      integer(kind=ikind) :: layer, i, D, nn
+      integer(kind=ikind), dimension(3) :: nds
+      real(kind=rkind) :: rain, h, alpha, uext, q0
+      type(integpnt_str) :: quadpnt_loc
 
 
       if (present(code)) then
-        code = 2
+
+        code = 5
+
       end if
-        
-        
-      D = drutes_config%dimen   
-      
-      if (present(value)) then
-        quadpnt_loc%column = 2
+
+      if (.not. (present(value) .or. present(valarray))) RETURN
+
+      D = drutes_config%dimen
+
+      layer = elements%material(el_id)
+
+      if (present(bcpts) .and. present(valarray)) then
+
+        nn = D
+
+        nds(1:D) = bcpts%border(1:D)
+
+      else
+
+        nn = 1
+
+        nds(1) = node_order
+
+      end if
+
+      rain = rain_now()
+
+      alpha = 0
+
+      uext = 0
+
+      q0 = 0
+
+      do i=1, nn
+
         quadpnt_loc%type_pnt = ndpt
-        quadpnt_loc%order = elements%data(el_id, node_order)
-                  
-        call get_normals(el_id, bcpts, nvectin) 
 
-        
-        rain=0
-        if (ubound(evap4rain,1) > 0) then
-          do i=evap4rain_pos, ubound(evap4rain,1)
-            if (i>1) then
-              if (evap4rain(i-1,1) < time .and. evap4rain(i,1) >= time) then
-                rain=evap4rain(i-1,2)
-                evap4rain_pos = i-1
-                EXIT
-              end if
-            else
-              if (time <= evap4rain(i,1)) then
-                rain = evap4rain(i,2)
-              end if
-            end if
-          end do
-        end if
-        
-        
-        quadpnt_loc%preproc = .true.
+        quadpnt_loc%order = elements%data(el_id, nds(i))
+
+        ! ponding at the previous time level: no infiltration of the rainfall
         quadpnt_loc%column = 1
-        
-        h = pde_loc%getval(quadpnt_loc)  
-        evap = Eterm(quadpnt_loc, layer)
-        
-        
-        
+
+        quadpnt_loc%preproc = .true.
+
+        h = pde_loc%getval(quadpnt_loc)
+
         if (h < h_crit_high) then
-          continue
-        else
-          rain = 0
+
+          q0 = q0 + rain/nn
+
         end if
 
-        if (h < h_crit_low) then
-          evap = 0
-        end if
-        
-        
-        bcval = rain + evap
-        
-        bcflux(1:D) = nvectin(1:D)*bcval
+        ! evaporation at the current iterate
+        quadpnt_loc%column = 2
 
-        value = get_fluxsgn(el_id, bcpts, bcflux(1:D) ) * norm2(bcflux(1:D))        
+        q0 = q0 + Eterm(quadpnt_loc, layer)/nn
+
+        alpha = alpha + max(-Eterm_dh(quadpnt_loc, layer), 0.0_rkind)/nn
+
+        quadpnt_loc%preproc = .false.
+
+        uext = uext + pde_loc%getval(quadpnt_loc)/nn
+
+      end do
+
+      if (present(value)) then
+
+        value = q0
+
       end if
-      
 
+      if (present(valarray)) then
+
+        valarray = 0
+
+        valarray(1) = alpha
+
+        valarray(2) = uext
+
+        valarray(3) = q0
+
+      end if
       
     end subroutine evaporation_bcflux
     
