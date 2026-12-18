@@ -41,7 +41,8 @@ module fem_tools
     
     !> number of element
     integer(kind=ikind), intent(in) :: el_id
-    class(extsmtx), intent(in out)  :: locmatrix
+    !> global matrix (globals::spmatrix) or a subdomain matrix of the domain decomposition
+    class(matrix), intent(in out)  :: locmatrix
     real(kind=rkind), dimension(:) :: bvect
     !> permutation array for submatrices, supplied only for domain decomposition problems
     integer(kind=ikind), dimension(:), intent(in), optional :: subprmt
@@ -293,7 +294,7 @@ module fem_tools
             if (i == m) then
               call locmatrix%set(1.0_rkind, n_row(i), m_col(i))
               if (drutes_config%it_method == 2 .or. drutes_config%it_method == 1) then
-                call locmatrix%rowsfilled%nrfill(n_row(i))
+                call fill_row(n_row(i))
               end if
             else if (bc(i) /= 4) then
               ! a seepage row is the equation H = elevation: neighbouring seepage nodes must not enter it
@@ -306,7 +307,7 @@ module fem_tools
             if (n_row(i) > 0 .and. m_col(m) > 0) then
               call locmatrix%add(stiff_mat(i,m), n_row(i), m_col(m))
               if (drutes_config%it_method == 2 .or. drutes_config%it_method == 1) then
-                call locmatrix%rowsfilled%nrfill(n_row(i))
+                call fill_row(n_row(i))
               end if
             end if
           end if
@@ -320,6 +321,25 @@ module fem_tools
 	  
 
   
+    contains
+
+      !> records the filled row in a matrix of the domain decomposition
+      subroutine fill_row(row)
+
+        !> row
+        integer(kind=ikind), intent(in) :: row
+
+
+        select type (locmatrix)
+
+          class is (extsmtx)
+
+            call locmatrix%rowsfilled%nrfill(row)
+
+        end select
+
+      end subroutine fill_row
+
   end subroutine in2global
 
 

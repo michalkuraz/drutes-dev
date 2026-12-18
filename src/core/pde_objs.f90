@@ -241,7 +241,7 @@ module pde_objs
         implicit none
         !> matice soustavy\n
         !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-        class(smtx), intent(in out) :: A
+        class(matrix), intent(in out), target :: A
         !> vektor prave strany
         real(kind=rkind), dimension(:), intent(in) :: b
         !> aproximace reseni, postupne menena

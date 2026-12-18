@@ -42,7 +42,8 @@ module simplelinalg
        use debug_tools
 
        !> matrix in sparse format
-       class(smtx), intent(in out) :: a
+       class(matrix), intent(in out) :: a
+       !> right-hand side, scaled as the rows
        real(kind=rkind), dimension(:), intent(in out) :: b
 
        integer(kind=ikind) :: fin
@@ -228,7 +229,7 @@ module simplelinalg
       use core_tools
       
       !> input global matrix
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out) :: A
       !> global vector with solution
       real(kind=rkind), dimension(:), intent(in out) :: xvect
       !> global b-vector
@@ -431,7 +432,7 @@ module simplelinalg
       use core_tools
       
       !> input global matrix
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out) :: A
       !> global vector with solution
       real(kind=rkind), dimension(:), intent(in out) :: xvect
       !> global b-vector

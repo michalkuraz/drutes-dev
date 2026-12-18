@@ -26,6 +26,7 @@ module globals
   use typy
   use global_objs
   use sparsematrix
+  use csrmatrix
 
 logical :: printedk
 
@@ -179,8 +180,9 @@ logical :: printedk
 
 
 
-  !> sparse matrix
-  type(extsmtx), public, save :: spmatrix
+  !> global matrix of the problem: sparse matrix in the CSR format (csrmatrix::csrmtx), assembled in place (the
+  !! pattern is kept between iterations), the Krylov solvers use its arrays directly
+  type(csrmtx), public, save, target :: spmatrix
   !> sparse matrix
   type(extsmtx), public, save :: spmatrix2
   

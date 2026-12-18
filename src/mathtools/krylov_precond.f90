@@ -16,7 +16,8 @@
 
 
 !> \file krylov_precond.f90
-!! \brief Preconditioned Krylov solvers working on a CSR copy of the DRUtES sparse matrix.
+!! \brief Preconditioned Krylov solvers working on the CSR arrays of the DRUtES sparse matrix (csrmatrix::csrmtx,
+!! used directly without a copy; any other matrix type is copied into CSR storage first).
 !! PCG (symmetric matrices only), right-preconditioned BiCGstab and right-preconditioned GMRES(m),
 !! preconditioners Jacobi or ILU(0) (ILU(0) = IC(0) for a symmetric matrix).
 !! All solvers stop on the true relative residual ||b - Ax||_2 <= rtol*||b||_2, a failure is always
@@ -34,6 +35,7 @@ module krylov_precond
   private
 
   public :: kcsr_from_smtx
+  public :: kcsr_from_csrmtx
   public :: kcsr_is_symmetric
   public :: kcsr_ilu0
   public :: kcsr_pcg
@@ -41,18 +43,26 @@ module krylov_precond
   public :: kcsr_gmres
 
 
-  !> sparse matrix in the compressed sparse row format (rows sorted by column index)
+  !> sparse matrix in the compressed sparse row format (rows sorted by column index) with its preconditioner;
+  !! ia, ja and a point either to the arrays of a csrmatrix::csrmtx (no copy) or to own_ia, own_ja, own_a
+  !! (a copy of another matrix type), a variable of this type must have the target attribute
   type, public :: kcsr
     !> matrix dimension
     integer(kind=ikind) :: n = 0
     !> ia(i) = position of the first entry of row i in ja and a, ia(n+1) = number of entries + 1
-    integer(kind=ikind), dimension(:), allocatable :: ia
+    integer(kind=ikind), dimension(:), pointer, contiguous :: ia => null()
     !> column indices
-    integer(kind=ikind), dimension(:), allocatable :: ja
+    integer(kind=ikind), dimension(:), pointer, contiguous :: ja => null()
+    !> matrix values
+    real(kind=rkind), dimension(:), pointer, contiguous :: a => null()
+    !> storage of ia for a copied matrix
+    integer(kind=ikind), dimension(:), allocatable :: own_ia
+    !> storage of ja for a copied matrix
+    integer(kind=ikind), dimension(:), allocatable :: own_ja
+    !> storage of a for a copied matrix
+    real(kind=rkind), dimension(:), allocatable :: own_a
     !> position of the diagonal entry of each row in ja and a
     integer(kind=ikind), dimension(:), allocatable :: dg
-    !> matrix values
-    real(kind=rkind), dimension(:), allocatable :: a
     !> incomplete LU factors on the pattern of a (unit lower triangle not stored)
     real(kind=rkind), dimension(:), allocatable :: lu
     !> inverse of the diagonal (Jacobi preconditioner)
@@ -63,15 +73,35 @@ module krylov_precond
   contains
 
 
-    !> copies the DRUtES sparse matrix A into the CSR structure c, one pass over the rows
-    subroutine kcsr_from_smtx(A, c, ierr)
+    !> uses the arrays of the CSR matrix A directly (A is compressed first, no copy), locates the diagonal
+    subroutine kcsr_from_csrmtx(A, c, ierr)
+      use csrmatrix
 
+      !> source matrix, the actual argument must have the target attribute
+      class(csrmtx), intent(in out), target :: A
+      !> CSR structure pointing to the arrays of A
+      type(kcsr), intent(in out), target :: c
+      !> 0 = ok, 1 = a diagonal entry is missing or zero
+      integer(kind=ikind), intent(out) :: ierr
+
+
+      call A%csr_pointers(c%ia, c%ja, c%a)
+
+      c%n = A%getn()
+
+      call kcsr_diagonal(c, ierr)
+
+    end subroutine kcsr_from_csrmtx
+
+
+    !> copies a DRUtES sparse matrix of another type into own CSR storage of c, one pass over the rows
+    subroutine kcsr_from_smtx(A, c, ierr)
       use mtx
 
       !> source matrix
       class(matrix), intent(in) :: A
       !> CSR copy
-      type(kcsr), intent(in out) :: c
+      type(kcsr), intent(in out), target :: c
       !> 0 = ok, 1 = a diagonal entry is missing or zero
       integer(kind=ikind), intent(out) :: ierr
 
@@ -83,96 +113,179 @@ module krylov_precond
       real(kind=rkind) :: vt
 
 
-      ierr = 0
-
       n = A%getn()
 
-      if (c%n /= n .or. .not. allocated(c%ia)) then
+      if (allocated(c%own_ia)) then
 
-        if (allocated(c%ia)) deallocate(c%ia, c%dg, c%dinv)
-
-        allocate(c%ia(n+1), c%dg(n), c%dinv(n))
+        if (size(c%own_ia) /= n+1) deallocate(c%own_ia)
 
       end if
 
-      c%n = n
+      if (.not. allocated(c%own_ia)) allocate(c%own_ia(n+1))
 
       ! first guess of the storage, it grows below if needed
       nnz = max(A%nonzero(), n)
 
-      if (.not. allocated(c%ja)) then
-        allocate(c%ja(nnz), c%a(nnz))
-      else if (size(c%ja) < nnz) then
-        deallocate(c%ja, c%a)
-        allocate(c%ja(nnz), c%a(nnz))
+      if (.not. allocated(c%own_ja)) then
+
+        allocate(c%own_ja(nnz))
+
+        allocate(c%own_a(nnz))
+
+      else if (size(c%own_ja) < nnz) then
+
+        deallocate(c%own_ja)
+
+        deallocate(c%own_a)
+
+        allocate(c%own_ja(nnz))
+
+        allocate(c%own_a(nnz))
+
       end if
 
-      c%ia(1) = 1
+      c%own_ia(1) = 1
 
       do i=1, n
 
         call A%getrow(i=i, v=v, jj=jj, nelem=nel)
 
-        p = c%ia(i)
+        p = c%own_ia(i)
 
-        if (p + nel - 1 > size(c%ja)) then
+        if (p + nel - 1 > size(c%own_ja)) then
 
-          allocate(jatmp(2*size(c%ja) + nel), atmp(2*size(c%ja) + nel))
-          jatmp(1:p-1) = c%ja(1:p-1)
-          atmp(1:p-1) = c%a(1:p-1)
-          call move_alloc(jatmp, c%ja)
-          call move_alloc(atmp, c%a)
+          allocate(jatmp(2*size(c%own_ja) + nel))
+
+          allocate(atmp(2*size(c%own_ja) + nel))
+
+          jatmp(1:p-1) = c%own_ja(1:p-1)
+
+          atmp(1:p-1) = c%own_a(1:p-1)
+
+          call move_alloc(jatmp, c%own_ja)
+
+          call move_alloc(atmp, c%own_a)
 
         end if
 
-        c%ja(p:p+nel-1) = jj(1:nel)
-        c%a(p:p+nel-1) = v(1:nel)
-        c%ia(i+1) = p + nel
+        c%own_ja(p:p+nel-1) = jj(1:nel)
+
+        c%own_a(p:p+nel-1) = v(1:nel)
+
+        c%own_ia(i+1) = p + nel
 
         ! insertion sort of the (short) row by column index
         do k=p+1, p+nel-1
 
-          jt = c%ja(k)
-          vt = c%a(k)
+          jt = c%own_ja(k)
+
+          vt = c%own_a(k)
+
           q = k - 1
 
           do while (q >= p)
 
-            if (c%ja(q) <= jt) exit
+            if (c%own_ja(q) <= jt) EXIT
 
-            c%ja(q+1) = c%ja(q)
-            c%a(q+1) = c%a(q)
+            c%own_ja(q+1) = c%own_ja(q)
+
+            c%own_a(q+1) = c%own_a(q)
+
             q = q - 1
 
           end do
 
-          c%ja(q+1) = jt
-          c%a(q+1) = vt
+          c%own_ja(q+1) = jt
+
+          c%own_a(q+1) = vt
 
         end do
+
+      end do
+
+      c%ia => c%own_ia
+
+      c%ja => c%own_ja(1:c%own_ia(n+1)-1)
+
+      c%a => c%own_a(1:c%own_ia(n+1)-1)
+
+      c%n = n
+
+      call kcsr_diagonal(c, ierr)
+
+    end subroutine kcsr_from_smtx
+
+
+    !> locates the diagonal entries (c%dg) and computes the Jacobi preconditioner (c%dinv)
+    subroutine kcsr_diagonal(c, ierr)
+
+      !> CSR matrix
+      type(kcsr), intent(in out) :: c
+      !> 0 = ok, 1 = a diagonal entry is missing or zero
+      integer(kind=ikind), intent(out) :: ierr
+
+      integer(kind=ikind) :: i, k
+
+
+      ierr = 0
+
+      if (allocated(c%dg)) then
+
+        if (size(c%dg) /= c%n) then
+
+          deallocate(c%dg)
+
+          deallocate(c%dinv)
+
+        end if
+
+      end if
+
+      if (.not. allocated(c%dg)) then
+
+        allocate(c%dg(c%n))
+
+        allocate(c%dinv(c%n))
+
+      end if
+
+      do i=1, c%n
 
         c%dg(i) = 0
 
-        do k=p, p+nel-1
-          if (c%ja(k) == i) c%dg(i) = k
+        do k=c%ia(i), c%ia(i+1)-1
+
+          if (c%ja(k) == i) then
+
+            c%dg(i) = k
+
+            EXIT
+
+          end if
+
         end do
 
         if (c%dg(i) == 0) then
+
           ierr = 1
+
           RETURN
+
         end if
 
         if (c%a(c%dg(i)) == 0) then
+
           ierr = 1
+
           RETURN
+
         end if
 
         c%dinv(i) = 1.0_rkind/c%a(c%dg(i))
 
       end do
 
-
-    end subroutine kcsr_from_smtx
+    end subroutine kcsr_diagonal
 
 
     !> returns .true. if |a_ij - a_ji| <= tol*max(|a_ij|, |a_ji|) for all entries

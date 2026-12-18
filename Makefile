@@ -103,7 +103,7 @@ MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_inter
 TOOLS_obj := $(OBJDIR)/printtools.o $(OBJDIR)/simegen.o $(OBJDIR)/read_inputs.o $(OBJDIR)/drutes_init.o $(OBJDIR)/geom_tools.o $(OBJDIR)/postpro.o $(OBJDIR)/readtools.o $(OBJDIR)/objfnc.o $(OBJDIR)/datetime.o
 FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/point_sources.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
-PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
+PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/csrmatrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
 BOUSSINESQ_obj := $(OBJDIR)/boussglob.o $(OBJDIR)/boussread.o $(OBJDIR)/boussfnc.o $(OBJDIR)/bousspointers.o
 ADE_obj := $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_reader.o $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_pointers.o
 REDUAL_obj := $(OBJDIR)/Re_dual_totH.o $(OBJDIR)/Re_dual_globals.o $(OBJDIR)/Re_dual_pointers.o $(OBJDIR)/Re_dual_reader.o $(OBJDIR)/Re_dual_tab.o $(OBJDIR)/Re_dual_coupling.o $(OBJDIR)/Re_dual_bc.o
@@ -164,7 +164,7 @@ $(OBJDIR)/core_tools.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globa
 $(OBJDIR)/dummy_procs.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o $(OBJDIR)/pde_objs.o src/core/dummy_procs.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/core/dummy_procs.f90 -o $@
 
-$(OBJDIR)/debug_tools.o: $(OBJDIR)/typy.o $(OBJDIR)/core_tools.o src/core/debug_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/debug_tools.o: $(OBJDIR)/typy.o $(OBJDIR)/core_tools.o $(OBJDIR)/csrmatrix.o src/core/debug_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/core/debug_tools.f90 -o $@
 
 #---------end CORE_obj------------------------------
@@ -188,7 +188,7 @@ $(OBJDIR)/solver_interfaces.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/readtools.o $(
 
 #------end MATHTOOLS_obj---------------------------------
 
-$(OBJDIR)/krylov_precond.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/mathtools/krylov_precond.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/krylov_precond.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o $(OBJDIR)/csrmatrix.o src/mathtools/krylov_precond.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/mathtools/krylov_precond.f90 -o $@
 
 $(OBJDIR)/sparse_operators.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/mathtools/sparse_operators.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
@@ -213,6 +213,9 @@ $(OBJDIR)/fullmatrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/fullmatrix.f9
 	
 $(OBJDIR)/sparsematrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/sparsematrix.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/sparsematrix.f90 -o $@	
+
+$(OBJDIR)/csrmatrix.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/csrmatrix.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/pma++/csrmatrix.f90 -o $@
 
 $(OBJDIR)/sparsematrix_int.o: $(OBJDIR)/typy.o $(OBJDIR)/mtx.o src/pma++/sparsematrix_int.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/pma++/sparsematrix_int.f90 -o $@

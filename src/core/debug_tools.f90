@@ -34,6 +34,7 @@ module debug_tools
     module procedure print_char_vector
     module procedure print_int_vector
     module procedure print_sparse_matrix
+    module procedure print_csr_matrix
     module procedure print_smartmatrix_i
     module procedure print_smartarray_i
     module procedure print_smartmatrix_r
@@ -176,6 +177,65 @@ module debug_tools
       end if
 
     end subroutine print_sparse_matrix
+
+
+    !> prints the CSR sparse matrix (csrmatrix::csrmtx, the global matrix globals::spmatrix): with name the nonzero
+    !! entries are written into the file name (first line n m nonzero, then lines i j value), with filunit the
+    !! lines i j value are written into the opened unit filunit, otherwise the matrix is printed on the terminal
+    subroutine print_csr_matrix(A, filunit, name)
+      use typy
+      use csrmatrix
+
+      !> matrix
+      class(csrmtx), intent(in out) :: A
+      !> optional: opened unit
+      integer, intent(in), optional :: filunit
+      !> optional: file name
+      character(len=*), intent(in), optional :: name
+
+      real(kind=rkind), dimension(:), allocatable :: v
+      integer(kind=ikind), dimension(:), allocatable :: jj
+      integer(kind=ikind) :: i, k, nelem
+      logical :: op
+
+
+      if (present(name)) then
+
+        call A%write(name)
+
+      else if (present(filunit)) then
+
+        inquire(unit=filunit, opened=op)
+
+        if (.not. op) then
+
+          print *, "file not opened, called from debug_tools::printmtx"
+
+          ERROR STOP
+
+        end if
+
+        do i=1, A%getn()
+
+          call A%getrow(i=i, v=v, jj=jj, nelem=nelem)
+
+          do k=1, nelem
+
+            write(unit=filunit, fmt=*) i, jj(k), v(k)
+
+          end do
+
+        end do
+
+        call flush(filunit)
+
+      else
+
+        call A%print()
+
+      end if
+
+    end subroutine print_csr_matrix
 
     !> prints dense matrix of reals
     subroutine print_real_matrix(a, filunit, name)

@@ -68,7 +68,7 @@ module solver_interfaces
       
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -108,6 +108,8 @@ module solver_interfaces
       integer(kind=ikind), dimension(:), allocatable, save :: p1, p2
       real(kind=rkind), dimension(:), allocatable, save :: bpermut, bbalanced
       integer, save :: pivtype = -1
+      !> working linked-list matrix for the in-place LDU decomposition of a matrix of another type
+      type(smtx), save :: ldu_work
       integer(kind=ikind) :: i
       
   !! pivtype -- method of pivoting
@@ -137,13 +139,35 @@ module solver_interfaces
       
   
 
-      call LDUd(A, pivtype=pivtype, ilev=0, perm1=p1, perm2=p2)
-      
-      if ( cut(solver_name) == "LDUbalanced") then
-        call LDUback(A, bbalanced, x, p1=p1, p2=p2)
-      else
-        call LDUback(A, b, x, p1=p1, p2=p2)
-      end if
+      ! the LDU decomposition is computed in place with fill-in: a linked-list matrix (domain decomposition) is
+      ! decomposed itself as before, any other matrix (the CSR matrix globals::spmatrix) is copied into the
+      ! linked-list working matrix ldu_work, so that its pattern stays the pattern of the assembly
+      select type (A)
+
+        class is (smtx)
+
+          call LDUd(A, pivtype=pivtype, ilev=0, perm1=p1, perm2=p2)
+
+          if ( cut(solver_name) == "LDUbalanced") then
+            call LDUback(A, bbalanced, x, p1=p1, p2=p2)
+          else
+            call LDUback(A, b, x, p1=p1, p2=p2)
+          end if
+
+        class default
+
+          call copy2smtx(A, ldu_work)
+
+          call LDUd(ldu_work, pivtype=pivtype, ilev=0, perm1=p1, perm2=p2)
+
+          if ( cut(solver_name) == "LDUbalanced") then
+            call LDUback(ldu_work, bbalanced, x, p1=p1, p2=p2)
+          else
+            call LDUback(ldu_work, b, x, p1=p1, p2=p2)
+          end if
+
+      end select
+
         
       if (present(itfin1)) then 
         itfin1 = 1
@@ -187,7 +211,7 @@ module solver_interfaces
       use core_tools
        !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -291,7 +315,7 @@ module solver_interfaces
       
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -330,6 +354,8 @@ module solver_interfaces
       
       integer(kind=ikind), dimension(:), allocatable, save :: p1, p2
       integer(kind=ikind) :: n
+      !> working linked-list matrix for the in-place LDU decomposition of a matrix of another type
+      type(smtx), save :: ldu_work
       
       
       n=A%getn()
@@ -339,8 +365,23 @@ module solver_interfaces
         allocate(p2(n))
       end if
 
-      call LDUd(A, pivtype=5, ilev=0, perm1=p1, perm2=p2)
-      call LDUback(A, b, x, p1=p1, p2=p2)
+      select type (A)
+
+        class is (smtx)
+
+          call LDUd(A, pivtype=5, ilev=0, perm1=p1, perm2=p2)
+
+          call LDUback(A, b, x, p1=p1, p2=p2)
+
+        class default
+
+          call copy2smtx(A, ldu_work)
+
+          call LDUd(ldu_work, pivtype=5, ilev=0, perm1=p1, perm2=p2)
+
+          call LDUback(ldu_work, b, x, p1=p1, p2=p2)
+
+      end select
       
       
       
@@ -362,7 +403,7 @@ module solver_interfaces
       implicit none
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -459,7 +500,7 @@ module solver_interfaces
       implicit none
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -551,7 +592,7 @@ module solver_interfaces
       implicit none
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -620,7 +661,7 @@ module solver_interfaces
       
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -671,9 +712,16 @@ module solver_interfaces
       select case(cut(solver_name))
         case("PCGdiag")
 
-          call diag_precond(a=spmatrix, x=pde_common%xvect(1:fin,3), mode=1)
-          call CGnormal(A=A, b=b,x=x,ilev1=ilevel,itmax1=itmax1,reps1=reps1, itfin1=itfin1, repsfin1=repsfin1)
-          call diag_precond(a=spmatrix, x=pde_common%xvect(1:fin,3), mode=-1)
+          ! diag_precond needs the weights of the linked-list matrix extsmtx
+          select type (A)
+            class is (extsmtx)
+              call diag_precond(a=A, x=pde_common%xvect(1:fin,3), mode=1)
+              call CGnormal(A=A, b=b,x=x,ilev1=ilevel,itmax1=itmax1,reps1=reps1, itfin1=itfin1, repsfin1=repsfin1)
+              call diag_precond(a=A, x=pde_common%xvect(1:fin,3), mode=-1)
+            class default
+              print *, "PCGdiag requires the linked-list matrix, called from solver_interfaces::CG_normal_face"
+              ERROR STOP
+          end select
         case("PCGbalanced")
   
           call unify_rows(spmatrix, pde_common%bvect(1:fin))
@@ -696,7 +744,7 @@ module solver_interfaces
       implicit none
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -741,7 +789,9 @@ module solver_interfaces
     use typy
     use globals
     use sparsematrix
-    class(extsmtx), intent(in out) :: A
+    !> matrix, its values are set to zero (the CSR matrix keeps its pattern)
+    class(matrix), intent(in out) :: A
+    !> optional right-hand side, set to zero
     real(kind=rkind), dimension(:), intent(in out), optional :: b
     integer(kind=ikind) :: n_rows, m_rows
 
@@ -755,7 +805,10 @@ module solver_interfaces
       b = 0.0_rkind
     end if
     
-    call A%rowsfilled%clear
+    select type (A)
+      class is (extsmtx)
+        call A%rowsfilled%clear
+    end select
     
   end subroutine null_problem
   
@@ -771,7 +824,7 @@ module solver_interfaces
       implicit none
       !> matice soustavy\n
       !! musi poskytovat getn, getm, mul (nasobeni vektorem)
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> vektor prave strany
       real(kind=rkind), dimension(:), intent(in) :: b
       !> aproximace reseni, postupne menena
@@ -840,9 +893,10 @@ module solver_interfaces
       use core_tools
       use globals
       use krylov_precond
+      use csrmatrix
       
       !> matrix of the system
-      class(smtx), intent(in out) :: A
+      class(matrix), intent(in out), target :: A
       !> right-hand side
       real(kind=rkind), dimension(:), intent(in) :: b
       !> initial guess on input, solution on output
@@ -865,7 +919,7 @@ module solver_interfaces
       integer, intent(out), optional :: errcode1
       
       !> CSR copy of A
-      type(kcsr), save :: c
+      type(kcsr), save, target :: c
       !> 1 = PCG, 2 = BiCGstab, 3 = GMRES
       integer(kind=ikind) :: method
       !> preconditioner: 1 = Jacobi, 2 = ILU(0)
@@ -884,7 +938,13 @@ module solver_interfaces
       
       relres = huge(relres)
       
-      call kcsr_from_smtx(A, c, ierr)
+      ! the CSR matrix is used directly, no copy; other matrix types are copied into the CSR storage of c
+      select type (A)
+        class is (csrmtx)
+          call kcsr_from_csrmtx(A, c, ierr)
+        class default
+          call kcsr_from_smtx(A, c, ierr)
+      end select
       
       if (ierr /= 0) then
         call fail("Krylov solver: zero or missing diagonal entry in the matrix")
@@ -1030,5 +1090,38 @@ module solver_interfaces
         
       
     end subroutine krylov_face
+
+
+    !> copies the nonzero entries of A into the linked-list matrix s (working matrix of the LDU decomposition)
+    subroutine copy2smtx(A, s)
+      use typy
+      use mtx
+      use sparsematrix
+
+      !> source matrix
+      class(matrix), intent(in) :: A
+      !> linked-list copy
+      type(smtx), intent(in out) :: s
+
+      real(kind=rkind), dimension(:), allocatable, save :: v
+      integer(kind=ikind), dimension(:), allocatable, save :: jj
+      integer(kind=ikind) :: i, k, nelem
+
+
+      call s%init(A%getn(), A%getm())
+
+      do i=1, A%getn()
+
+        call A%getrow(i=i, v=v, jj=jj, nelem=nelem)
+
+        do k=1, nelem
+
+          call s%set(v(k), i, jj(k))
+
+        end do
+
+      end do
+
+    end subroutine copy2smtx
 
 end module solver_interfaces
