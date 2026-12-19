@@ -82,6 +82,8 @@ module read_inputs
       real(kind=rkind), dimension(3) :: tmp
       !> test whether the time units line holds a number (old global.conf with the Picard tolerance)
       integer :: ierr_tol
+      !> line with the maximum number of iterations and the depth of the Anderson acceleration
+      character(len=256) :: itline
       real(kind=rkind) :: tmp_tol
       character(len=4096) :: filename
       character(len=8192) :: msg
@@ -178,9 +180,32 @@ module read_inputs
         call file_error(file_global, msg)
       end if
       
-      call fileread(max_itcount, file_global, ranges=(/1_ikind, huge(1_ikind)/), &
-      errmsg="maximal number of iterations must be positive, greater than 1, &
-	      and smaller than the maximal number your computer can handle :)")
+      ! maximum number of iterations, optionally followed by the depth of the Anderson acceleration
+      call fileread(itline, file_global)
+
+      read(unit=itline, fmt=*, iostat=ierr_tol) max_itcount, aa_depth
+
+      if (ierr_tol /= 0) then
+
+        aa_depth = 0
+
+        read(unit=itline, fmt=*, iostat=ierr_tol) max_itcount
+
+      end if
+
+      if (ierr_tol /= 0 .or. max_itcount < 1) then
+
+        call file_error(file_global, "maximal number of iterations must be positive, greater than 1, &
+          &and smaller than the maximal number your computer can handle :)")
+
+      end if
+
+      if (aa_depth < 0) then
+
+        call file_error(file_global, "the depth of the Anderson acceleration (the second value after the maximum &
+          &number of iterations) must be 0 (standard Picard method) or positive")
+
+      end if
       
       call fileread(time_units, file_global)
 
@@ -313,7 +338,7 @@ module read_inputs
       call fileread(print_level, file_global, ranges=(/-1_ikind, 1_ikind/), errmsg=msg)
       
 
-      call fileread(i=drutes_config%it_method, fileid=file_global, ranges=(/0_ikind,2_ikind/),&
+      call fileread(i=drutes_config%it_method, fileid=file_global, ranges=(/0_ikind,3_ikind/),&
 	       errmsg="you have selected an improper iteration method")
       
       write(msg, *) "Define method of time integration", new_line("a"), &

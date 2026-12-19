@@ -24,6 +24,7 @@
 module femmat
 
   public :: solve_picard
+  public :: solve_anderson
   private :: results_extractor
   private :: results_eraser
   public :: assemble_mat
@@ -393,6 +394,409 @@ module femmat
         end function proc_active
 
     end subroutine solve_picard
+
+
+  !> solves the problem using the Picard method with the Anderson acceleration (src/femtools/anderson.f90):
+  !! the next iterate combines the last aa_depth + 1 Picard results instead of taking the last one, otherwise
+  !! the same as solve_picard (iteration method 3 in global.conf)
+    subroutine solve_anderson(ierr, success)
+
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use RE_constitutive
+      use feminittools
+      use fem_tools
+      use linAlg
+      use debug_tools
+      use solvers
+      use postpro
+      use decomp_tools
+      use decomp_vars
+      use simplelinalg
+      use debug_tools
+      use mtxiotools
+      use core_tools
+      use solver_interfaces
+      use global4solver
+      use anderson
+
+!       use decomposer
+
+
+      integer, intent(out) :: ierr
+      integer(kind=ikind) ::  fin, pcg_it
+      logical, intent(out) :: success
+      integer(kind=ikind) :: i, proc,j, m, l, k, top, bot
+      real(kind=rkind) :: error, loc_error, reps_err, l1, l2
+      logical :: dt_fine
+      integer :: ierr_loc, ll
+      real(kind=rkind), dimension(:), allocatable :: vcttmp
+      real(kind=rkind) :: lambda_l, lambda_h, tmpxx=0, maxtime=0, solver_start, solver_end, picard_old
+      !> Picard change of the first iteration
+      real(kind=rkind) :: picard_first
+      !> largest change of the solution of each equation in the current iteration (L-infinity norm)
+      real(kind=rkind), dimension(ubound(pde,1)) :: linf
+      !> number of consecutive iterations with a growing Picard change
+      integer(kind=ikind) :: picard_grows
+      !> current stage and number of stages of a staged solution (pde_common%stage)
+      integer(kind=ikind) :: stage, nstages
+      !> iteration count of the current stage and the largest one of all stages
+      integer(kind=ikind) :: stage_itcount, stage_itmax
+      !> the current stage is nonlinear
+      logical :: stage_nonlinear
+      !> weights of the Anderson acceleration, 1/tolerance of the equation of each degree of freedom
+      real(kind=rkind), dimension(:), allocatable :: aa_w
+      !> number of consecutive iterations with a growing change that rejects the time step
+      integer(kind=ikind), parameter :: aa_grow_max = 4
+      
+     
+!      real(kind=rkind), dimension(2) :: printtimes
+!      logical, dimension(2) :: printed = .false.
+!      integer(kind=ikind) :: printpos = 1
+!      character(len=124) :: mtxname
+      
+      integer, save :: pocitac=0
+      character(len=100) :: soubor
+
+      proc = ubound(pde,1)
+      fin = maxval(pde(proc)%permut(:))
+      itcount = 0
+      allocate(vcttmp(ubound(pde_common%bvect,1)))
+
+      ! one way couplings are solved in stages (pde_common%stage), otherwise all processes together
+      if (allocated(pde_common%stage)) then
+
+        nstages = maxval(pde_common%stage)
+
+        if (.not. allocated(pde_common%active)) allocate(pde_common%active(ubound(pde,1)))
+
+      else
+
+        nstages = 1
+
+      end if
+
+      stage_itmax = 0
+
+      if (aa_depth > 0) then
+
+        allocate(aa_w(fin))
+
+        aa_w = 0
+
+        do proc=1, ubound(pde,1)
+
+          do i=1, ubound(pde(proc)%permut,1)
+
+            k = pde(proc)%permut(i)
+
+            if (k > 0) aa_w(k) = 1.0_rkind/pde(proc)%picard_tol
+
+          end do
+
+        end do
+
+      end if
+      
+!      printtimes = [10.0_rkind, 200.0_rkind]
+
+      stages: do stage = 1, nstages
+
+        if (nstages > 1) then
+
+          pde_common%active = (pde_common%stage == stage)
+
+          stage_nonlinear = pde_common%stage_nonlinear(stage)
+
+        else
+
+          stage_nonlinear = pde_common%nonlinear
+
+        end if
+
+        stage_itcount = 0
+
+        picard_old = huge(picard_old)
+
+        picard_first = huge(picard_first)
+
+        picard_grows = 0
+
+        call aa_reset()
+      
+        do
+
+          itcount = itcount + 1
+
+          stage_itcount = stage_itcount + 1
+
+          stage_itmax = max(stage_itmax, stage_itcount)
+
+    
+          call assemble_mat(ierr)
+
+          if (record_solver_time) call cpu_time(solver_start)
+        
+          solver_error = .false.
+          call solve_matrix(spmatrix, pde_common%bvect(1:fin), pde_common%xvect(1:fin,3),  itmax1=fin, &
+              reps1=1e-14_rkind, itfin1=pcg_it, repsfin1=reps_err)
+
+          ! staged solution: the processes outside the current stage keep their values (their rows were
+          ! identities with a zero right-hand side, see assemble_mat)
+          call restore_inactive()
+            
+          xvect_stamp = xvect_stamp + 1
+            
+          if (solver_error) then
+
+            ierr = 1
+            success = .false.
+            iter_succesfull = .false.
+            call write_log("linear solver failed, time step rejected")
+            ! restart the step from the previous time level, as for a failed Picard iteration
+            call results_eraser()
+            EXIT stages
+
+          end if
+        
+        
+          if (itersolver) then
+
+            write(unit=file_itcg, fmt=*) time, pcg_it, reps_err
+            call flush(file_itcg)
+
+          end if
+            
+          if (record_solver_time) then
+
+            call cpu_time(solver_end)
+            write(unit=solver_time_file, fmt=*) time, solver_end - solver_start
+            call flush(solver_time_file)
+
+          end if
+          
+  
+          ! a linear solver failure is reported by solver_error above (the former proxy pcg_it > 0.55*fin,
+          ! which shortened the time step, only matched GMRES on small systems)
+          ierr = 0
+		  
+    
+          ! largest change of the solution of each equation (L-infinity norm, in the units of its solution)
+          ! scaled by the tolerance of that equation; converged when error <= iter_criterion (1 by default),
+          ! i.e. every equation is within its own tolerance (mixed units of coupled problems are not compared);
+          ! in a staged solution only the equations of the current stage are tested
+          error = 0
+
+          linf = 0
+
+          do proc=1, ubound(pde,1)
+
+            if (.not. proc_active(proc)) CYCLE
+
+            do i=1, ubound(pde(proc)%permut,1)
+
+              k = pde(proc)%permut(i)
+
+              if (k > 0) then
+
+                linf(proc) = max(linf(proc), abs(pde_common%xvect(k,2) - pde_common%xvect(k,3)))
+
+              end if
+
+            end do
+
+            error = max(error, linf(proc)/pde(proc)%picard_tol)
+
+          end do
+        
+        
+          write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion (max change/tolerance):", error
+        
+          ! time, scaled criterion, largest change of each equation in its units
+          write(unit=file_picard, fmt=*) time, error, linf
+   
+          if (stage_itcount == 1 .or. error <= iter_criterion) then
+
+            do proc=1, ubound(pde,1)
+
+              if (.not. proc_active(proc)) CYCLE
+
+              top = pde(proc)%permut(1)
+              bot = pde(proc)%permut(ubound(pde(proc)%permut,1))
+              dt_fine = pde(proc)%dt_check()
+
+            end do
+
+          else
+
+            dt_fine = .true.
+
+          end if
+
+
+          if (.not.(dt_fine)) then
+
+            ierr = 2
+            success = .false.
+            EXIT stages
+
+          end if
+        
+          ! the Anderson iterates are not monotone in the first iterations: a growing change restarts the
+          ! acceleration (the history is cleared, the next iterate is the Picard result), the time step is
+          ! rejected only if the change grows in aa_grow_max consecutive iterations, stagnation is stopped by
+          ! max_itcount
+          if (stage_itcount == 1) picard_first = error
+
+          if (stage_itcount >= 2 .and. error > picard_old) then
+
+            picard_grows = picard_grows + 1
+
+            call aa_reset()
+
+          else
+
+            picard_grows = 0
+
+          end if
+
+          if (picard_grows >= aa_grow_max) then
+
+            ierr = 2
+            success = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+
+          picard_old = error
+        
+          if (isnan(error)) then
+
+            ierr = 2
+            success = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+				
+
+          ! a linear problem (stage) is solved exactly by the first iteration
+          if (error <= iter_criterion .or. .not. stage_nonlinear) then
+
+            ! the next stage is solved with the converged values of this stage
+            pde_common%xvect(:,2) = pde_common%xvect(:,3)
+          
+            xvect_stamp = xvect_stamp + 1
+
+            if (stage < nstages) CYCLE stages
+
+            if (ierr /= -1) ierr = 0
+          
+            if (drutes_config%check4mass) then
+
+              call make_print("separately")
+              call do_masscheck()
+            
+            end if
+
+            call results_extractor()
+
+            success = .true.
+            iter_succesfull = .true.
+
+            EXIT stages
+
+          else
+
+            if (aa_depth > 0) then
+
+              ! Anderson acceleration: the next iterate combines the last Picard results
+              call aa_mix(pde_common%xvect(1:fin,2), pde_common%xvect(1:fin,3), aa_w, fin)
+
+            else
+
+              pde_common%xvect(:,2) = pde_common%xvect(:,3)
+
+            end if
+          
+            xvect_stamp = xvect_stamp + 1
+
+          end if
+
+          if (stage_itcount >= max_itcount) then
+
+            ierr = 1
+            success = .false.
+            iter_succesfull = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+
+        end do
+
+      end do stages
+
+      ! the time step control (fem::evol_dt) compares the iteration count with max_itcount: the stages are
+      ! separate Picard iterations, the largest count of a stage is reported
+      itcount = stage_itmax
+
+      if (allocated(pde_common%active)) deallocate(pde_common%active)
+
+
+      contains
+
+
+        !> .true. if the process is solved in the current stage (always for an unstaged solution)
+        !> staged solution: xvect(:,3) = xvect(:,2) for the degrees of freedom of the processes outside the
+        !! current stage
+        subroutine restore_inactive()
+
+          integer(kind=ikind) :: iproc, inode, kdof
+
+
+          if (.not. allocated(pde_common%active)) RETURN
+
+          do iproc=1, ubound(pde,1)
+
+            if (pde_common%active(iproc)) CYCLE
+
+            do inode=1, ubound(pde(iproc)%permut,1)
+
+              kdof = pde(iproc)%permut(inode)
+
+              if (kdof > 0) then
+
+                pde_common%xvect(kdof,3) = pde_common%xvect(kdof,2)
+
+              end if
+
+            end do
+
+          end do
+
+        end subroutine restore_inactive
+
+
+        function proc_active(iproc) result(act)
+
+          !> process number
+          integer(kind=ikind), intent(in) :: iproc
+
+          logical :: act
+
+
+          act = .true.
+
+          if (allocated(pde_common%active)) act = pde_common%active(iproc)
+
+
+        end function proc_active
+
+    end subroutine solve_anderson
     
     subroutine assemble_mat(ierr)
 

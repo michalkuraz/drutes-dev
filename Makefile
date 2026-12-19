@@ -101,7 +101,7 @@ POINTERMAN_obj := $(OBJDIR)/manage_pointers.o
 RE_obj := $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_globals.o $(OBJDIR)/re_total.o $(OBJDIR)/re_pointers.o $(OBJDIR)/re_analytical.o $(OBJDIR)/re_evap_methods.o
 MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/krylov_precond.o
 TOOLS_obj := $(OBJDIR)/printtools.o $(OBJDIR)/simegen.o $(OBJDIR)/read_inputs.o $(OBJDIR)/drutes_init.o $(OBJDIR)/geom_tools.o $(OBJDIR)/postpro.o $(OBJDIR)/readtools.o $(OBJDIR)/objfnc.o $(OBJDIR)/datetime.o
-FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/point_sources.o
+FEMTOOLS_obj := $(OBJDIR)/anderson.o $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o $(OBJDIR)/fem.o $(OBJDIR)/fem_tools.o $(OBJDIR)/femmat.o $(OBJDIR)/stabilization.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/point_sources.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
 PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/csrmatrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
 BOUSSINESQ_obj := $(OBJDIR)/boussglob.o $(OBJDIR)/boussread.o $(OBJDIR)/boussfnc.o $(OBJDIR)/bousspointers.o
@@ -399,7 +399,10 @@ $(OBJDIR)/capmat.o: $(CORE_obj) $(OBJDIR)/feminittools.o src/femtools/capmat.f90
 $(OBJDIR)/stiffmat.o: $(CORE_obj) $(MATHTOOLS_obj) $(OBJDIR)/fem_tools.o $(OBJDIR)/feminittools.o src/femtools/stiffmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/stiffmat.f90 -o $@
 
-$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/facet_integrals.o $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomp_tools.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/anderson.o: $(CORE_obj) src/femtools/anderson.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/femtools/anderson.f90 -o $@
+
+$(OBJDIR)/femmat.o: $(CORE_obj) $(PMAoo_obj) $(OBJDIR)/anderson.o $(OBJDIR)/facet_integrals.o $(OBJDIR)/fem_tools.o $(OBJDIR)/stiffmat.o $(OBJDIR)/capmat.o $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomp_tools.o src/femtools/femmat.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/femmat.f90 -o $@
 
 $(OBJDIR)/fem.o: $(CORE_obj) $(MATHTOOLS_obj) $(DECOMPO_obj) $(TOOLS_obj) $(OBJDIR)/femmat.o src/femtools/fem.f90 | $(BUILD) $(OBJDIR) $(MODDIR)

@@ -75,6 +75,10 @@ logical :: printedk
   !! themselves are defined in the model configuration files; set to huge() by fem::exitme (semi-explicit run)
   !! and relaxed by the inverse modeling CPU limit (objfnc)
   real(kind=rkind), public :: iter_criterion = 1
+  !> depth of the Anderson acceleration of the Picard method (the number of previous iterations combined,
+  !! src/femtools/anderson.f90), 0 - standard Picard method; optional second value of the line with the maximum
+  !! number of iterations in global.conf
+  integer(kind=ikind), public :: aa_depth = 0
   !> an intial dt
   real(kind=rkind), public :: init_dt
   !>  simulation end time

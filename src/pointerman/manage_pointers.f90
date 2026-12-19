@@ -263,6 +263,11 @@ module manage_pointers
           pde_common%treat_pde => schwarz_picard
         case(2)
           pde_common%treat_pde => schwarz_subcyc
+        case(3)
+          pde_common%treat_pde => solve_anderson
+
+          ! depth of the Anderson acceleration, the optional second value of the maximum number of iterations
+          if (aa_depth < 1) aa_depth = 5
       end select
           
       select case(pde_common%timeint_method)
