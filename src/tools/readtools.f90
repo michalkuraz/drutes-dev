@@ -1082,7 +1082,7 @@ module readtools
     end subroutine  set_tensor
 
 
-    subroutine readbcvals(unitW, struct, dimen, dirname, highest_boundary_id, picard_tol)
+    subroutine readbcvals(unitW, struct, dimen, dirname, highest_boundary_id, picard_tol, external_data_codes)
       use typy
       use globals
       use global_objs
@@ -1102,6 +1102,10 @@ module readtools
       character(len=*), intent(in) :: dirname
       !> optional: Picard tolerance of the equation, read from the line before the boundary records
       real(kind=rkind), intent(out), optional :: picard_tol
+      !> optional: boundary codes whose time-dependent data are read by the model itself (e.g. the atmospheric
+      !! conditions of REevap from drutes.conf/evaporation/); for these codes no ID.bc file is read, even if
+      !! the record says [y]
+      integer(kind=ikind), dimension(:), intent(in), optional :: external_data_codes
       integer(kind=ikind) :: i, j, n
       character(len=3) :: ch
       character(len=1) :: y_file, y_cond
@@ -1181,6 +1185,23 @@ module readtools
             call file_error(unitW, "the Robin boundary condition (type 20) requires two values: alpha  u_ext")
           end if
           if (struct(i)%alpha < 0) call file_error(unitW, "the Robin transfer coefficient alpha must not be negative")
+        end if
+
+        if (present(external_data_codes)) then
+
+          if (any(external_data_codes == struct(i)%code)) then
+
+            if (struct(i)%file) then
+
+              call write_log("boundary", int1=int(struct(i)%ID, ikind), &
+                text2="has time-dependent data read by the model, no .bc file is read for it")
+
+            end if
+
+            struct(i)%file = .false.
+
+          end if
+
         end if
 
         if (present(highest_boundary_id)) then

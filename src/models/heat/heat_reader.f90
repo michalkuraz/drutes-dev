@@ -214,8 +214,18 @@ module heat_reader
       call fileread(n, file_heat, ranges=(/1_ikind, nodes%kolik/),&
         errmsg=trim(msg))
 
-      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_heat, struct=pde_loc%bc, dimen=n, &
-          dirname="drutes.conf/heat/")
+      if (cut(drutes_config%name) == "REevap") then
+
+        ! surface energy balance (code 3): meteorological data from drutes.conf/evaporation/, no 101.bc file
+        call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_heat, struct=pde_loc%bc, dimen=n, &
+                        dirname="drutes.conf/heat/", external_data_codes=[3_ikind])
+
+      else
+
+        call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_heat, struct=pde_loc%bc, dimen=n, &
+                        dirname="drutes.conf/heat/")
+
+      end if
           
           
 

@@ -295,8 +295,18 @@ module re_reader
       call fileread(n, file_waterm, ranges=(/1_ikind, huge(1_ikind)/), errmsg=msg)
       
 
-      call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_waterm, struct=pde_loc%bc, dimen=n, &
-		      dirname="drutes.conf/water.conf/")
+      if (cut(drutes_config%name) == "REevap") then
+
+        ! atmospheric condition (code 5): rainfall and evaporation from drutes.conf/evaporation/, no 101.bc file
+        call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_waterm, struct=pde_loc%bc, dimen=n, &
+                        dirname="drutes.conf/water.conf/", external_data_codes=[5_ikind])
+
+      else
+
+        call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_waterm, struct=pde_loc%bc, dimen=n, &
+                        dirname="drutes.conf/water.conf/")
+
+      end if
 
 		      
       close(file_waterm)
