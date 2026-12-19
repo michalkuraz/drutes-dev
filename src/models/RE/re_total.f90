@@ -29,6 +29,7 @@ module re_total
   public :: iconddebouss
   public :: retot_seepage
   public :: retot_well
+  public :: retot_cos1d
   
   contains
   
@@ -58,7 +59,7 @@ module re_total
           val = getvalp1(pde_loc, quadpnt) - xyz(D)
         else
           layer = get_layer(quadpnt)
-          val = getvalp1(pde_loc, quadpnt) - xyz(D)*cos(4*atan(1.0_rkind)/180*vgset(layer)%anisoangle(1))
+          val = getvalp1(pde_loc, quadpnt) - xyz(D)*retot_cos1d(layer)
         end if
         
         
@@ -322,11 +323,36 @@ module re_total
       if (D > 1) then
         z = nodes%data(elements%data(el_id, node_order), D)
       else
-        z = nodes%data(elements%data(el_id, node_order), 1)* &
-            cos(4*atan(1.0_rkind)/180.0_rkind*vgset(elements%material(el_id))%anisoangle(1))
+        z = nodes%data(elements%data(el_id, node_order), 1)*retot_cos1d(elements%material(el_id))
       end if
 
     end function retot_elevation
+    
+    
+    !> Cosine of the angle between the axis of a 1D column and the vertical for the material layer, the factor of
+    !! the elevation z = x cos(angle) in the total-head form. The angle is read by the RE model (vgset). Models that
+    !! link the RE boundary routines without reading vgset (Re_dual, freeze) get 1, i.e. a vertical column.
+    function retot_cos1d(layer) result(c)
+      use typy
+      use re_globals
+      
+      !> material (layer) id
+      integer(kind=ikind), intent(in) :: layer
+      
+      real(kind=rkind) :: c
+      
+      
+      if (allocated(vgset)) then
+      
+        c = cos(4*atan(1.0_rkind)/180.0_rkind*vgset(layer)%anisoangle(1))
+        
+      else
+      
+        c = 1.0_rkind
+        
+      end if
+      
+    end function retot_cos1d
 
 
     !> Seepage face, any dimension. Each node of the face is either seeping, i.e. a Dirichlet node with h = 0
@@ -657,7 +683,7 @@ module re_total
         call pde_loc%pde_fnc(pde_loc%order)%dispersion(pde_loc, layer, quadpnt, tensor=K(1:D,1:D))
         ! in 1D the vertical component of the column axis is cos(angle) of the element's material
         value = freedrainage_flux(K(1:D,1:D), el_id, node_order, bcpts, &
-                cos1D=cos(4*atan(1.0_rkind)/180.0_rkind*vgset(elements%material(el_id))%anisoangle(1)))
+                cos1D=retot_cos1d(elements%material(el_id)))
       end if
       
       if (present(code)) then

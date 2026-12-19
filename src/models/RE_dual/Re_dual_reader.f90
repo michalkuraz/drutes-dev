@@ -64,9 +64,12 @@ module Re_dual_reader
       call fileread(disttozero,file_dual,ranges=(/-huge(0.0_rkind), huge(0.0_rkind)/)&
       , errmsg="specify distance to origin 0. This can be negative or positive")
       
-      !number of materials
-      call fileread(layers,file_dual,ranges=(/0_ikind,huge(0_ikind)/)&
-      , errmsg="At least one layer")
+      !number of materials, must be equal to the number of materials of the mesh
+      write(msg, fmt=*) "ERROR!! incorrect number of materials in drutes.conf/REdual/dual.conf  &
+        the mesh defines", maxval(elements%material), "materials."
+        
+      call fileread(layers, file_dual, ranges=(/1_ikind*maxval(elements%material),1_ikind*maxval(elements%material)/), &
+        errmsg=trim(msg))
       
 
       ! now that we know the number of layers/materials, let's allocate van genuchten matrices 
@@ -138,6 +141,11 @@ module Re_dual_reader
       do i=1,layers
         call comment(file_dual)
         read(unit=file_dual, fmt= *, iostat=i_err) vgmatrix(i)%anisoangle, vgmatrix(i)%Ks_local(:)
+        if (i_err /= 0) then
+          print *, "HINT: specify the anisotropy angle(s) and the saturated conductivities (D values) of the &
+          >> matrix << layers"
+          call file_error(file_dual)
+        end if
         
         if(drutes_config%dimen>1) then
             call set_tensor(vgmatrix(i)%Ks_local(:), vgmatrix(i)%anisoangle(:),  vgmatrix(i)%Ks)
@@ -166,6 +174,11 @@ module Re_dual_reader
       do i=1,layers
         call comment(file_dual)
         read(unit=file_dual, fmt= *, iostat=i_err) vgfracture(i)%anisoangle, vgfracture(i)%Ks_local(:)
+        if (i_err /= 0) then
+          print *, "HINT: specify the anisotropy angle(s) and the saturated conductivities (D values) of the &
+          >> fracture << layers"
+          call file_error(file_dual)
+        end if
         if(drutes_config%dimen>1) then
             call set_tensor(vgfracture(i)%Ks_local(:), vgfracture(i)%anisoangle(:),  vgfracture(i)%Ks)
         else
@@ -179,8 +192,9 @@ module Re_dual_reader
     
       do i=1,layers
         call comment(file_dual)
-        read(unit=file_dual, fmt= *, iostat=i_err) exchange(i)%beta, exchange(i)%a,&
-        exchange(i)%gam_par,exchange(i)%weightf
+        ! order as documented in dual.conf: a, gamma, beta, fracture weight
+        read(unit=file_dual, fmt= *, iostat=i_err) exchange(i)%a, exchange(i)%gam_par,&
+        exchange(i)%beta, exchange(i)%weightf
 	    exchange(i)%weightm=1.0_rkind-exchange(i)%weightf
         if (i_err /= 0) then
           print *, "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
@@ -201,6 +215,12 @@ module Re_dual_reader
           print *, "----------------------------------------"
           call file_error(file_dual)
         end if
+        if(exchange(i)%a <= 0.0_rkind) then
+          print *, "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+          print *, "The distance a from the fracture to the center of the matrix block must be positive!"
+          print *, "----------------------------------------"
+          call file_error(file_dual)
+        end if
       end do
       
 
@@ -209,15 +229,15 @@ module Re_dual_reader
 
      do i=1,layers
         call comment(file_dual)
-        read(unit=file_dual, fmt= *, iostat=i_err) vgexchange(i)%Ks_local(:)
+        ! a single value Kas (only the first component is used by the coupling terms)
+        read(unit=file_dual, fmt= *, iostat=i_err) vgexchange(i)%Ks_local(1)
+        vgexchange(i)%Ks_local(:) = vgexchange(i)%Ks_local(1)
         vgexchange(i)%anisoangle=0.0_rkind
         if(drutes_config%dimen>1) then
             call set_tensor(vgexchange(i)%Ks_local(:), vgexchange(i)%anisoangle(:),  vgexchange(i)%Ks)
         else
             vgexchange(i)%Ks(1,1)=vgexchange(i)%Ks_local(1)
         end if
-
-        vgexchange(i)%m=1.0_rkind-1.0_rkind/vgexchange(i)%n
 
         if (i_err /= 0) then
           print *, "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
@@ -315,13 +335,11 @@ module Re_dual_reader
         print *, "missing boundary condition for dual permeability problem"
         ERROR STOP
       end if  
-      call fileread(dim_bc, file_bc)
-      call comment(file_bc)
-      read(unit=file_bc, fmt= *, iostat=i_err) infweight
-      if (i_err /= 0) then
-        print *, "missing infiltration weight. Needs to be there even if you're not using boundary type 5"
-        ERROR STOP
-      end if 
+      call fileread(dim_bc, file_bc, ranges=(/1_ikind, huge(1_ikind)/), &
+      errmsg="at least one boundary must be specified (and no negative values here)")
+      call fileread(infweight, file_bc, ranges=(/0.0_rkind, 1.0_rkind/), &
+      errmsg="missing or incorrect infiltration weight (0 <= weight <= 1). Needs to be there even if you're not &
+      using boundary type 4 or 5")
       
       call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
 
@@ -368,12 +386,9 @@ module Re_dual_reader
       end if  
       call fileread(dim_bc, file_bc, ranges=(/1_ikind, huge(1_ikind)/), &
       errmsg="at least one boundary must be specified (and no negative values here)")
-      call comment(file_bc)
-      read(unit=file_bc, fmt= *, iostat=i_err) infweight
-      if (i_err /= 0) then
-        print *, "missing infiltration weight. Needs to be there even if you're not using boundary type 5"
-        ERROR STOP
-      end if 
+      call fileread(infweight, file_bc, ranges=(/0.0_rkind, 1.0_rkind/), &
+      errmsg="missing or incorrect infiltration weight (0 <= weight <= 1). Needs to be there even if you're not &
+      using boundary type 4 or 5")
       
       call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_bc,struct=pde_loc%bc,dimen=dim_bc,dirname = "drutes.conf/REdual/")
 

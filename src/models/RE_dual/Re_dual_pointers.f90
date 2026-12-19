@@ -47,30 +47,24 @@ module Re_dual_pointers
       pde(1)%initcond => dual_inicond
 
       pde(1)%flux => darcy_law_d
-      if (drutes_config%fnc_method == 0) then
-	    pde(1)%pde_fnc(1)%dispersion => dual_mualem
-	    select case(coup_model)
-	     case(1:3)
-	       pde(1)%pde_fnc(1)%reaction => dual_coupling_neg
-	       pde(1)%pde_fnc(2)%reaction => dual_coupling
-	     case(4:5)
-	       pde(1)%pde_fnc(1)%reaction => dual_coup_min_neg
-	       pde(1)%pde_fnc(2)%reaction => dual_coup_min
-	     case default
-	     stop
-	    end select
-	    
-	    pde(1)%pde_fnc(1)%elasticity => dual_ret_cap
-	    pde(1)%mass(1)%val => vangen_d
-      else
-	    call dual_tabvalues(pde(1), Kfnc=dual_mualem, Cfnc=dual_ret_cap,&
-            thetafnc=vangen_d,ex_K_fnc=dual_coupling_K)
-	    pde(1)%pde_fnc(1)%dispersion  => dual_mualem_tab		
-	    pde(1)%pde_fnc(1)%reaction => dual_coupling_neg_tab
-	    pde(1)%pde_fnc(2)%reaction => dual_coupling_tab
-	    pde(1)%pde_fnc(1)%elasticity => dual_ret_cap_tab
-	    pde(1)%mass(1)%val => vangen_d_tab
+      
+      ! fnc_method 1: dual_mualem, dual_ret_cap and vangen_d interpolate in the tables made here
+      if (drutes_config%fnc_method == 1) then
+      
+        call dual_tabvalues()
+        
       end if
+      
+      pde(1)%pde_fnc(1)%dispersion => dual_mualem
+      
+      pde(1)%pde_fnc(1)%elasticity => dual_ret_cap
+      
+      pde(1)%mass(1)%val => vangen_d
+      
+      ! exchange: alpha_w (H_f - H_m)
+      pde(1)%pde_fnc(1)%reaction => dual_coupling_neg
+      
+      pde(1)%pde_fnc(2)%reaction => dual_coupling
       
       ! boundary condition defined as different type boundary_vals
       do i=lbound(pde(1)%bc,1), ubound(pde(1)%bc,1)
@@ -123,29 +117,16 @@ module Re_dual_pointers
       pde(2)%initcond => dual_inicond
 
       
-     if (drutes_config%fnc_method == 0) then
-	    pde(2)%pde_fnc(2)%dispersion => dual_mualem
-	    select case(coup_model)
-	     case(1:3)
-	       pde(2)%pde_fnc(2)%reaction => dual_coupling_neg
-	       pde(2)%pde_fnc(1)%reaction => dual_coupling
-	     case(4:5)
-	       pde(2)%pde_fnc(2)%reaction =>dual_coup_min_neg
-	       pde(2)%pde_fnc(1)%reaction =>dual_coup_min
-	     case default
-	     stop
-	    end select
-	    pde(2)%pde_fnc(2)%elasticity => dual_ret_cap
-	    pde(2)%mass(1)%val => vangen_d
-      else
-      	    call dual_tabvalues(pde(2), Kfnc=dual_mualem, Cfnc=dual_ret_cap,&
-            thetafnc=vangen_d,ex_K_fnc=dual_coupling_K)
-	    pde(2)%pde_fnc(2)%dispersion  => dual_mualem_tab		
-	    pde(2)%pde_fnc(2)%reaction => dual_coupling_neg_tab
-	    pde(2)%pde_fnc(1)%reaction => dual_coupling_tab
-	    pde(2)%pde_fnc(2)%elasticity => dual_ret_cap_tab
-	    pde(2)%mass(1)%val => vangen_d_tab
-      end if
+      pde(2)%pde_fnc(2)%dispersion => dual_mualem
+      
+      pde(2)%pde_fnc(2)%elasticity => dual_ret_cap
+      
+      pde(2)%mass(1)%val => vangen_d
+      
+      ! exchange: -alpha_w (H_f - H_m)
+      pde(2)%pde_fnc(2)%reaction => dual_coupling_neg
+      
+      pde(2)%pde_fnc(1)%reaction => dual_coupling
       
       pde(2)%flux => darcy_law_d
       

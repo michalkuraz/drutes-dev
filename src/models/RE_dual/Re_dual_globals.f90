@@ -95,4 +95,18 @@ module dual_globals
   
   !> formula of the retention curve
   integer(kind=ikind), public :: retc_method
+  
+  !> tables of the constitutive functions for fnc_method = 1 (rows: layers, columns: h = 0, -dx, -2dx, ...),
+  !! values of each domain without the domain weight: relative conductivity, water content, capacity
+  real(kind=rkind), dimension(:,:), allocatable, public :: Ktab_dm, watcontab_dm, warecatab_dm
+  
+  !> tables of the fracture domain, see Ktab_dm
+  real(kind=rkind), dimension(:,:), allocatable, public :: Ktab_df, watcontab_df, warecatab_df
+  
+  !> table of the relative conductivity of the matrix-fracture interface (coupling models 1 and 2)
+  real(kind=rkind), dimension(:,:), allocatable, public :: couptab
+  
+  !> step of the tables in h [L], set once for all tables
+  real(kind=rkind), public :: dual_tab_dx
+  
 end module dual_globals
