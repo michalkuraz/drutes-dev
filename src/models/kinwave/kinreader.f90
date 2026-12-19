@@ -374,8 +374,8 @@ module kinreader
                   (n=use separate file with node wise defined values (drutes.conf/kinwave/initcond, y=define it for each material &
                   in drutes.conf/kinwave/kinwave.conf)", fileid=file_kinematix)
 
-      ! tolerances of the Picard method, one per equation (water depth [m], and the solute concentration
-      ! if solutes are transported)
+      ! tolerances of the Picard method, one per equation: runoff depth [m]; with solutes also the solute
+      ! concentration in the runoff and in the soil (three values)
       allocate(tols(ubound(pde,1)))
 
       call read_picard_tol(file_kinematix, tols)
