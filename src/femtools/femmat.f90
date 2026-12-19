@@ -109,6 +109,8 @@ module femmat
         solver_error = .false.
         call solve_matrix(spmatrix, pde_common%bvect(1:fin), pde_common%xvect(1:fin,3),  itmax1=fin, &
             reps1=1e-14_rkind, itfin1=pcg_it, repsfin1=reps_err)
+            
+        xvect_stamp = xvect_stamp + 1
          
 !        if (time > printtimes(printpos) .and. .not. printed(printpos) ) then
 !			write(unit=mtxname, fmt=*) int2char(printpos), ".mtx"
@@ -266,6 +268,8 @@ module femmat
         else
 
           pde_common%xvect(:,2) = pde_common%xvect(:,3)
+          
+          xvect_stamp = xvect_stamp + 1
 
         end if
 
@@ -613,6 +617,8 @@ module femmat
       pde_common%xvect(:,4) = pde_common%xvect(:,1)
       pde_common%xvect(:,1) = pde_common%xvect(:,3)
       pde_common%xvect(:,2) = pde_common%xvect(:,3)
+      
+      xvect_stamp = xvect_stamp + 1
 
     end subroutine results_extractor
     
@@ -622,6 +628,8 @@ module femmat
     
       pde_common%xvect(:,2) = pde_common%xvect(:,1)
       pde_common%xvect(:,3) = 0
+      
+      xvect_stamp = xvect_stamp + 1
     
     end subroutine results_eraser
     

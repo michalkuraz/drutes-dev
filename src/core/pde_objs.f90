@@ -544,6 +544,11 @@ module pde_objs
   
   type(PDE_str), dimension(:), allocatable,  public :: PDE
   type(pde_common_str), public :: pde_common
+  
+  !> version of the solution vector pde_common%xvect, incremented by the core whenever xvect changes (linear solve,
+  !! new iterate, accepted or rejected time step, initialization): models may keep values evaluated in the quadrature
+  !! points (e.g. the freeze model) and reuse them while xvect_stamp and the time are unchanged
+  integer(kind=ikind), public :: xvect_stamp = 0
   procedure(matrix_solver), pointer, public :: solve_matrix
 
   

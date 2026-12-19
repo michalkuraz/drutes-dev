@@ -214,6 +214,8 @@ module feminittools
           end if 
         end do
       end do
+      
+      xvect_stamp = xvect_stamp + 1
 
 
 

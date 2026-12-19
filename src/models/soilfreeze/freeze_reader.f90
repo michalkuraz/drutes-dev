@@ -23,6 +23,7 @@ module freeze_read
   use debug_tools
   
   public :: freeze_reader, read_frrate
+  private :: bc_celsius2kelvin
   
   contains
     subroutine read_frrate
@@ -69,6 +70,15 @@ module freeze_read
       character(len=1) :: yn
       character(len=4096) :: msg
       real(kind=rkind), dimension(:), allocatable :: tmpdata
+
+      select case (drutes_config%name)
+        case ("freeze")
+          frz_model = frz_lte
+        case ("LTNE")
+          frz_model = frz_ltne
+        case ("ICENE")
+          frz_model = frz_icene
+      end select
 
       select case (drutes_config%name)
         case ("freeze")
@@ -120,8 +130,10 @@ module freeze_read
         call fileread(freeze_par(i)%material, file_freeze,&
         errmsg=trim(msg))
         select case(freeze_par(i)%material)
-            case("Snow", "Soil")
-              CONTINUE
+            case("Soil")
+              freeze_par(i)%mat_id = mat_soil
+            case("Snow")
+              freeze_par(i)%mat_id = mat_snow
             case default
               print *, "you have specified the wrong material keyword"
               print *, "the allowed options are:"
@@ -153,12 +165,16 @@ module freeze_read
       
       select case (drutes_config%name)
         case ("freeze")
-         write(unit = msg, fmt = *) "Tr should be positive"
-         call fileread(Tr, file_freeze, ranges=(/0.0_rkind, huge(0.0_rkind)/), errmsg=trim(msg))
+         write(unit = msg, fmt = *) "Tr [degrees C] must be below the freezing temperature 0 C"
+         call fileread(Tr, file_freeze, ranges=(/-273.15_rkind, -epsilon(0.0_rkind)/), errmsg=trim(msg))
+         ! input in degrees Celsius, the model computes in Kelvin
+         Tr = Tr + Tfk
      
         case ("LTNE")
-         write(unit = msg, fmt = *) "Tr should be positive"
-         call fileread(Tr, file_freeze, ranges=(/0.0_rkind, huge(0.0_rkind)/), errmsg=trim(msg))
+         write(unit = msg, fmt = *) "Tr [degrees C] must be below the freezing temperature 0 C"
+         call fileread(Tr, file_freeze, ranges=(/-273.15_rkind, -epsilon(0.0_rkind)/), errmsg=trim(msg))
+         ! input in degrees Celsius, the model computes in Kelvin
+         Tr = Tr + Tfk
         case ("ICENE")
          write(unit = msg, fmt = *) "Beta_freeze should be positive"
          call fileread(beta_freeze, file_freeze, ranges=(/0.0_rkind, huge(0.0_rkind)/), errmsg=trim(msg))
@@ -300,7 +316,7 @@ module freeze_read
       do i=lbound(pde(wat)%bc,1), ubound(pde(wat)%bc,1)
         select case(pde(wat)%bc(i)%code)
           case(10)
-            call fileread(hc, file_freeze)
+            call fileread(hc_infilt, file_freeze)
         end select
       end do 
       
@@ -476,6 +492,8 @@ module freeze_read
           do i=1, ubound(freeze_par,1)
             call fileread(r = freeze_par(i)%Tinit, fileid=file_freeze, errmsg=trim(msg), &
             ranges=(/-273.15_rkind, huge(0.0_rkind)/))
+            ! input in degrees Celsius, the model computes in Kelvin
+            freeze_par(i)%Tinit = freeze_par(i)%Tinit + Tfk
           end do
       end select
       
@@ -486,6 +504,8 @@ module freeze_read
       
       call readbcvals(picard_tol=pde(heat_proc)%picard_tol, unitW=file_freeze, struct=pde(heat_proc)%bc, dimen=n, &
           dirname="drutes.conf/freeze/")
+      
+      call bc_celsius2kelvin(pde(heat_proc)%bc)
       
       do i=lbound(pde(heat_proc)%bc,1), ubound(pde(heat_proc)%bc,1)
         select case(pde(heat_proc)%bc(i)%code)
@@ -521,6 +541,8 @@ module freeze_read
           do i=1, ubound(freeze_par,1)
             call fileread(r = freeze_par(i)%Tinit_s, fileid=file_freeze, errmsg=trim(msg), &
             ranges=(/-273.15_rkind, huge(0.0_rkind)/))
+            ! input in degrees Celsius, the model computes in Kelvin
+            freeze_par(i)%Tinit_s = freeze_par(i)%Tinit_s + Tfk
           end do
       end select
       
@@ -531,6 +553,8 @@ module freeze_read
       
       call readbcvals(picard_tol=pde(heat_solid)%picard_tol, unitW=file_freeze, struct=pde(heat_solid)%bc, dimen=n, &
           dirname="drutes.conf/freeze/") 
+      
+      call bc_celsius2kelvin(pde(heat_solid)%bc)
       
       do i=lbound(pde(heat_solid)%bc,1), ubound(pde(heat_solid)%bc,1)
         select case(pde(heat_solid)%bc(i)%code)
@@ -545,6 +569,70 @@ module freeze_read
     close(file_freeze)	      
 
     end subroutine freeze_reader
+    
+    
+    !> the temperatures of the heat boundary conditions are given in degrees Celsius in the input files, the model
+    !! computes in Kelvin: converts the boundary values (and their time series) that are temperatures,
+    !! 1 - Dirichlet, 3 and 42 - coolant (external temperature), 20 - Robin (u_ext, time series column 3),
+    !! 4 - Dirichlet/Neumann switch (the records with the code 1 in the time series column 3);
+    !! the fluxes (2 - Neumann) stay as they are
+    subroutine bc_celsius2kelvin(bc)
+      use typy
+      use pde_objs
+      use freeze_globs
+      
+      !> boundary conditions of a heat equation
+      type(boundary_vals), dimension(:), intent(in out) :: bc
+      
+      integer(kind=ikind) :: i
+      
+      integer(kind=ikind) :: j
+      
+      do i=lbound(bc,1), ubound(bc,1)
+      
+        select case(bc(i)%code)
+        
+          case(1, 3, 42)
+          
+            bc(i)%value = bc(i)%value + Tfk
+            
+            if (bc(i)%file) then
+            
+              bc(i)%series(:,2) = bc(i)%series(:,2) + Tfk
+              
+            end if
+            
+          case(robin_bc_code)
+          
+            bc(i)%value = bc(i)%value + Tfk
+            
+            if (bc(i)%file) then
+            
+              bc(i)%series(:,3) = bc(i)%series(:,3) + Tfk
+              
+            end if
+            
+          case(4)
+          
+            if (bc(i)%file) then
+            
+              do j=1, ubound(bc(i)%series,1)
+              
+                if (nint(bc(i)%series(j,3)) == 1) then
+                
+                  bc(i)%series(j,2) = bc(i)%series(j,2) + Tfk
+                  
+                end if
+                
+              end do
+              
+            end if
+            
+        end select
+        
+      end do
+      
+    end subroutine bc_celsius2kelvin
 
 
 end module freeze_read

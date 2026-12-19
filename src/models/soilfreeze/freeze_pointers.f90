@@ -69,11 +69,16 @@ module freeze_pointers
       call RE_totheadbc(pde(wat))
       pde(wat)%getval => getval_retotfr
       
+      ! temperature in Kelvin inside the model, in degrees Celsius for the postprocessing (quadpnt%preproc)
+      pde(heat_proc)%getval => getval_temp_fr
+      
     ! pointers for water flow model
       pde(wat)%pde_fnc(wat)%elasticity => capacityhh
       select case (drutes_config%name)
         case ("freeze")
           pde(wat)%pde_fnc(heat_proc)%elasticity => capacityhT
+          
+          pde(wat)%pde_fnc(wat)%zerord => zerord_mixed_wat
         case ("LTNE")
           pde(wat)%pde_fnc(heat_proc)%elasticity => capacityhT
         case ("ICENE")
@@ -234,7 +239,8 @@ module freeze_pointers
 
       pde(heat_proc)%pde_fnc(wat)%dispersion => diffTh
 
-      pde(heat_proc)%pde_fnc(heat_proc)%convection => convectTT
+      ! no convection term: the advection of sensible heat -div(C_l rho_l (T - T_ref) q) is contained in the
+      ! conservative terms diffTT and diffTh (C_l rho_l (T - T_ref) K grad H and grad T), convectTT counted it twice
       
       pde(heat_proc)%flux => heat_flux_freeze
       
@@ -242,7 +248,7 @@ module freeze_pointers
       
       select case (drutes_config%name)
         case ("freeze")
-          CONTINUE
+          pde(heat_proc)%pde_fnc(heat_proc)%zerord => zerord_mixed_heat
         case ("LTNE")
           CONTINUE
         case ("ICENE")
@@ -268,10 +274,12 @@ module freeze_pointers
             pde(heat_proc)%bc(i)%value_fnc => re_null_bc
           case(3)
             pde(heat_proc)%bc(i)%value_fnc => freeze_coolant_bc
+            pde(heat_proc)%bc(i)%robin = .true.
           case(4)
             pde(heat_proc)%bc(i)%value_fnc => Dirichlet_Neumann_switch_bc
           case(42)
             pde(heat_proc)%bc(i)%value_fnc => freeze_coolant_bc_bot
+            pde(heat_proc)%bc(i)%robin = .true.
         end select
       end do  
           !pointers for solid heat flow model
@@ -281,6 +289,8 @@ module freeze_pointers
          CONTINUE
         case ("LTNE")
           pde(heat_solid)%problem_name(1) = "heat_solid"
+          
+          pde(heat_solid)%getval => getval_temp_fr
           pde(heat_solid)%problem_name(2) = "Heat conduction equation with convection"
 
           pde(heat_solid)%solution_name(1) = "Temperature" 
@@ -319,10 +329,12 @@ module freeze_pointers
                 pde(heat_solid)%bc(i)%value_fnc => re_null_bc
               case(3)
                 pde(heat_solid)%bc(i)%value_fnc => freeze_coolant_bc
+                pde(heat_solid)%bc(i)%robin = .true.
               case(4)
                 pde(heat_solid)%bc(i)%value_fnc => Dirichlet_Neumann_switch_bc
               case(42)
                 pde(heat_solid)%bc(i)%value_fnc => freeze_coolant_bc_bot
+                pde(heat_solid)%bc(i)%robin = .true.
             end select
         end do 
         

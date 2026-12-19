@@ -18,6 +18,8 @@ module freeze_globs
     character(len=5) :: icondtype, icondtypeTs, icondtypeIce
     character(len=5) :: icondtypeRE
     character(len=4) :: material
+    !> material as an integer (mat_soil, mat_snow), set by freeze_reader, used in the hot paths instead of material
+    integer(kind=ikind) :: mat_id
     real(kind=rkind) :: top, bottom
     real(kind=rkind) :: sinkterm
   end type freeze_sys
@@ -27,7 +29,11 @@ module freeze_globs
   real(kind=rkind), dimension(:), allocatable, public :: T_air
 
   !> freeze exchange conductivity
+  !> heat transfer coefficients of the coolant boundary conditions 3 (hc) and 42 (hcbot) [W.m^-2.K^-1]
   real(kind=rkind), public :: hc, cumfilt , hcbot
+  !> pressure head threshold of the water boundary condition 10 (infiltration_bc2) [m], it shared the variable hc
+  !! with the heat transfer coefficient of the coolant condition, which overwrote it
+  real(kind=rkind), public :: hc_infilt
   
   !> gravity acceleration [m.s^-2]
   real(kind=rkind), parameter, public :: grav = 9.81
@@ -56,6 +62,23 @@ module freeze_globs
   
   !> Freezing temperature [-]
   real(kind=rkind), parameter, public :: Tfk = 273.15
+  
+  !> model variant as an integer, set by freeze_reader from drutes_config%name: the constitutive functions are
+  !! evaluated in every quadrature point, and select case on the 256 character long model name was the most
+  !! expensive part of the 2D/3D assembly
+  integer(kind=ikind), parameter, public :: frz_lte = 1
+  integer(kind=ikind), parameter, public :: frz_ltne = 2
+  integer(kind=ikind), parameter, public :: frz_icene = 3
+  integer(kind=ikind), public :: frz_model = 0
+  
+  !> material identifiers of freeze_sys%mat_id
+  integer(kind=ikind), parameter, public :: mat_soil = 1
+  integer(kind=ikind), parameter, public :: mat_snow = 2
+  
+  !> reference temperature of the sensible heat [K], the internal energy is C_p (T - T_ref) - L_f rho_i theta_i:
+  !! with T_ref = 0 K the heat capacities of water and ice (c_w /= c_i) would add (c_w - c_i) T rho to the latent heat
+  !! of every unit of frozen water (about 565 kJ/kg next to L_f = 334 kJ/kg), see Dall'Amico et al. (2011), eq. 3
+  real(kind=rkind), parameter, public :: T_ref = 273.15
     
   !> Thermal conductivity [ W/m/K]
   real(kind=rkind), parameter, public :: thermal_cond = 0.5

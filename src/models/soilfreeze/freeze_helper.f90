@@ -8,10 +8,321 @@ module freeze_helper
   public :: iceswitch,icefac, rho_icewat, Q_reduction, surf_tens_deriv, Kliquid_temp, hl, thetai, thetal
   public:: vangen_fr, mualem_fr, inverse_vangen_fr, temp_initcond, temp_s_initcond, wat_initcond, getval_retotfr
   public:: rho_wat, thetai_wat_eq, dhldT, hw_cl, theta_cl, thetai_eq, ice_initcond, thetas
-  private:: linspace
+  
+  !> values evaluated in the Gauss quadrature points (h_w, h_l): every coefficient function of the freeze model needs
+  !! them, and h_l was recomputed (two interpolations, a coordinate and the integral of the regularized Clapeyron
+  !! equation) several times per quadrature point, which dominated the 2D/3D assembly
+  type, private :: qp_cache_str
+    !> xvect_stamp of the stored value, indices (Gauss point, element, column)
+    integer(kind=ikind), dimension(:,:,:), allocatable :: stamp
+    !> simulation time of the stored value (the Dirichlet boundary values depend on time)
+    real(kind=rkind), dimension(:,:,:), allocatable :: time
+    !> stored value
+    real(kind=rkind), dimension(:,:,:), allocatable :: val
+  end type qp_cache_str
+  
+  !> cache of the pressure head of the total water h_w = H - z
+  type(qp_cache_str), private :: hw_cache
+  
+  !> cache of the pressure head of the liquid water h_l
+  type(qp_cache_str), private :: hl_cache
+  
+  !> cache of the temperature [K]
+  type(qp_cache_str), private :: temp_cache
+  
+  !> cache of the liquid water content theta_l = theta(h_l)
+  type(qp_cache_str), private :: thl_cache
+  
+  !> cache of the retention capacity of the liquid water C(h_l)
+  type(qp_cache_str), private :: cl_cache
+  
+  !> cache of the relative hydraulic conductivity of the liquid water K_r(h_l)
+  type(qp_cache_str), private :: kl_cache
+  
+  public :: temp_qp, capacity_l, kl_rel, getval_temp_fr, temp_K
+  
+  private :: qp_cache_on, qp_cache_get, qp_cache_put, qp_cache_alloc
       
   
   contains
+  
+    !> .true. if the values in quadpnt can be cached: Gauss point of an element, time level 1 or 2, no domain
+    !! decomposition (the subdomain solutions do not update xvect_stamp); allocates the caches on first use
+    function qp_cache_on(quadpnt) result(on)
+      use typy
+      use global_objs
+      use globals
+      use pde_objs
+      
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value
+      logical :: on
+      
+      integer(kind=ikind) :: ngp
+      
+      on = .false.
+      
+      if (quadpnt%type_pnt /= gqnd) RETURN
+      
+      if (quadpnt%ddlocal) RETURN
+      
+      if (drutes_config%it_method /= 0) RETURN
+      
+      if (quadpnt%column < 1 .or. quadpnt%column > 2) RETURN
+      
+      if (.not. allocated(hl_cache%stamp)) then
+      
+        ngp = ubound(gauss_points%weight,1)
+        
+        call qp_cache_alloc(hw_cache, ngp)
+        
+        call qp_cache_alloc(hl_cache, ngp)
+        
+        call qp_cache_alloc(temp_cache, ngp)
+        
+        call qp_cache_alloc(thl_cache, ngp)
+        
+        call qp_cache_alloc(cl_cache, ngp)
+        
+        call qp_cache_alloc(kl_cache, ngp)
+        
+      end if
+      
+      if (quadpnt%order < 1 .or. quadpnt%order > ubound(hl_cache%stamp,1)) RETURN
+      
+      if (quadpnt%element < 1 .or. quadpnt%element > ubound(hl_cache%stamp,2)) RETURN
+      
+      on = .true.
+      
+    end function qp_cache_on
+    
+    
+    !> getval of the heat equations (pde(heat_proc)%getval, pde(heat_solid)%getval): the model computes in Kelvin,
+    !! the input files and the output files are in degrees Celsius. With quadpnt%preproc = .true. (used by the
+    !! postprocessing) the temperature is returned in degrees Celsius, otherwise in Kelvin. The constitutive
+    !! functions get the temperature through temp_qp or temp_K, which always return Kelvin (the postprocessing
+    !! passes quadpnt%preproc = .true. to them as well).
+    function getval_temp_fr(pde_loc, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: temperature [K], or [degrees C] if quadpnt%preproc
+      real(kind=rkind) :: val
+      
+      val = getvalp1(pde_loc, quadpnt)
+      
+      if (quadpnt%preproc) then
+      
+        val = val - Tfk
+        
+      end if
+      
+    end function getval_temp_fr
+    
+    
+    !> temperature [K] of the heat equation pde_loc in quadpnt, whatever quadpnt%preproc is
+    function temp_K(pde_loc, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: temperature [K]
+      real(kind=rkind) :: val
+      
+      type(integpnt_str) :: quadpnt_loc
+      
+      quadpnt_loc = quadpnt
+      
+      quadpnt_loc%preproc = .false.
+      
+      val = pde_loc%getval(quadpnt_loc)
+      
+    end function temp_K
+    
+    
+    !> allocates a cache for all elements and Gauss points, both time levels, marked as empty
+    subroutine qp_cache_alloc(cache, ngp)
+      use typy
+      use globals
+      
+      !> cache
+      type(qp_cache_str), intent(in out) :: cache
+      !> number of Gauss points per element
+      integer(kind=ikind), intent(in) :: ngp
+      
+      allocate(cache%stamp(ngp, elements%kolik, 2))
+      
+      allocate(cache%time(ngp, elements%kolik, 2))
+      
+      allocate(cache%val(ngp, elements%kolik, 2))
+      
+      cache%stamp = -1
+      
+    end subroutine qp_cache_alloc
+    
+    
+    !> temperature [K] in quadpnt, cached in the Gauss points
+    function temp_qp(quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: temperature [K]
+      real(kind=rkind) :: val
+      
+      logical :: cached
+      
+      cached = qp_cache_on(quadpnt)
+      
+      if (cached) then
+      
+        if (qp_cache_get(temp_cache, quadpnt, val)) RETURN
+        
+      end if
+      
+      val = temp_K(pde(heat_proc), quadpnt)
+      
+      if (cached) then
+      
+        call qp_cache_put(temp_cache, quadpnt, val)
+        
+      end if
+      
+    end function temp_qp
+    
+    
+    !> retention capacity of the liquid water C(h_l) [m^-1] in quadpnt, cached in the Gauss points
+    function capacity_l(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: C(h_l) [m^-1]
+      real(kind=rkind) :: val
+      
+      logical :: cached
+      
+      cached = qp_cache_on(quadpnt)
+      
+      if (cached) then
+      
+        if (qp_cache_get(cl_cache, quadpnt, val)) RETURN
+        
+      end if
+      
+      val = vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      
+      if (cached) then
+      
+        call qp_cache_put(cl_cache, quadpnt, val)
+        
+      end if
+      
+    end function capacity_l
+    
+    
+    !> relative hydraulic conductivity of the liquid water K_r(h_l) [-] in quadpnt (Mualem), cached in
+    !! the Gauss points, the conductivity tensor is K_r Ks
+    function kl_rel(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: K_r(h_l) [-]
+      real(kind=rkind) :: val
+      
+      logical :: cached
+      
+      cached = qp_cache_on(quadpnt)
+      
+      if (cached) then
+      
+        if (qp_cache_get(kl_cache, quadpnt, val)) RETURN
+        
+      end if
+      
+      call mualem_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/), scalar = val)
+      
+      if (cached) then
+      
+        call qp_cache_put(kl_cache, quadpnt, val)
+        
+      end if
+      
+    end function kl_rel
+    
+    
+    !> looks up a cached value, .true. if it is valid for the current solution vector and time
+    function qp_cache_get(cache, quadpnt, val) result(found)
+      use typy
+      use global_objs
+      use globals
+      use pde_objs
+      
+      !> cache
+      type(qp_cache_str), intent(in) :: cache
+      !> Gauss quadrature point structure (checked by qp_cache_on)
+      type(integpnt_str), intent(in) :: quadpnt
+      !> cached value, set if found
+      real(kind=rkind), intent(out) :: val
+      !> return value
+      logical :: found
+      
+      found = .false.
+      
+      if (cache%stamp(quadpnt%order, quadpnt%element, quadpnt%column) /= xvect_stamp) RETURN
+      
+      if (cache%time(quadpnt%order, quadpnt%element, quadpnt%column) /= time) RETURN
+      
+      val = cache%val(quadpnt%order, quadpnt%element, quadpnt%column)
+      
+      found = .true.
+      
+    end function qp_cache_get
+    
+    
+    !> stores a value in the cache
+    subroutine qp_cache_put(cache, quadpnt, val)
+      use typy
+      use global_objs
+      use globals
+      use pde_objs
+      
+      !> cache
+      type(qp_cache_str), intent(in out) :: cache
+      !> Gauss quadrature point structure (checked by qp_cache_on)
+      type(integpnt_str), intent(in) :: quadpnt
+      !> value
+      real(kind=rkind), intent(in) :: val
+      
+      cache%stamp(quadpnt%order, quadpnt%element, quadpnt%column) = xvect_stamp
+      
+      cache%time(quadpnt%order, quadpnt%element, quadpnt%column) = time
+      
+      cache%val(quadpnt%order, quadpnt%element, quadpnt%column) = val
+      
+    end subroutine qp_cache_put
+
     
      function T_fr(pde_loc, layer, quadpnt, x) result(val)
       use typy
@@ -34,10 +345,10 @@ module freeze_helper
       end if
     
       
-      select case (freeze_par(layer)%material)
-        case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+        case (mat_soil)
           val = Tfk!*exp(hw_cl(pde(wat), layer, quadpnt)*grav/Lf)
-        case ("Snow")
+        case (mat_snow)
           val = Tfk
       end select
 
@@ -60,7 +371,7 @@ module freeze_helper
         ERROR stop
       end if
     
-      Temp_C = pde(heat_proc)%getval(quadpnt)-273.15
+      Temp_C = temp_qp(quadpnt)-273.15
       val = 1000.0_rkind - 7.37e-3*(Temp_C - 4.0_rkind)**2 + 3.79e-5*(Temp_C -4.0_rkind)**3
 
     end function rho_wat
@@ -83,7 +394,7 @@ module freeze_helper
    
       
 
-      if (pde(heat_proc)%getval(quadpnt_loc) > Tf) then
+      if (temp_qp(quadpnt_loc) > Tf) then
       !> melting
         sw = .FALSE.
       else
@@ -93,83 +404,131 @@ module freeze_helper
           
     end function iceswitch
 
+    !> regularized ice switch at the integration point, see freeze_helper::reg_factor
     function icefac(quadpnt, Tf) result(fac)
       use typy
       use global_objs
       
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
       type(integpnt_str), intent(in) :: quadpnt
+      !> freezing temperature [K]
       real(kind=rkind), intent(in) :: Tf
-      real(kind=rkind) :: fac, pi, sin_T, sin_out
+      !> return value: regularization factor [-]
+      real(kind=rkind) :: fac
+      
       type(integpnt_str) :: quadpnt_loc
       
       quadpnt_loc = quadpnt
+      
       quadpnt_loc%preproc=.true.
       
- !     Tf = Tfk
+      fac = reg_factor(temp_qp(quadpnt_loc), Tf)
       
-
-      if (pde(heat_proc)%getval(quadpnt_loc) > Tf) then
-      !> melting
-        fac = 0
-      else
-        if(pde(heat_proc)%getval(quadpnt_loc) < Tr) then
-          fac = 1 
-        else
-        !> freezing sign function
-          pi = 4*atan(1.0_rkind)
-          sin_T = (Tr - pde(heat_proc)%getval(quadpnt_loc))/(Tr-Tf)
-          sin_out = sin(sin_T*pi+pi/2)
-          fac = sin_out/2_rkind+0.5_rkind
-        end if
-      end if
     end function icefac
-
-    function gaussianint(end, start, Tf) result(val)
-      use typy
-      use global_objs
-      
-      real(kind=rkind), intent(in) :: end, start, Tf
-      real(kind=rkind), dimension(3) :: a, H, hh, aa, w
-      real(kind=rkind) :: val
-      integer(kind = ikind) :: i
-
-      a = (/-(5.0_rkind/9.0_rkind)**0.5, 0.0_rkind, (3.0/5.0_rkind)**0.5/)
-      H = (/5.0/9.0_rkind, 8_rkind/9.0_rkind, 5_rkind/9.0_rkind/)
-      hh = (end-start)/2.0_rkind*H
-      aa = (end - start)/2.0_rkind*a+(end + start)/2.0_rkind
-      do  i = 1, 3
-        w(i) = dhldT(T = aa(i), Tf = Tf)
-      end do
-      val = sum(hh*w)
-
-    end function gaussianint
     
+    
+    !> regularization factor of the Clausius-Clapeyron derivative dh_l/dT (Bloecher and Kuraz, eq. 31):
+    !! 0 for T >= Tf, 1 for T < Tr, and (sin((Tr-T)/(Tr-Tf) pi + pi/2) + 1)/2 for Tr <= T < Tf.
+    !! For Tr >= Tf there is no regularization (factor 1 below Tf).
+    function reg_factor(T, Tf) result(fac)
+      use typy
+      
+      !> temperature [K]
+      real(kind=rkind), intent(in) :: T
+      !> freezing temperature [K]
+      real(kind=rkind), intent(in) :: Tf
+      !> return value: regularization factor [-]
+      real(kind=rkind) :: fac
+      
+      real(kind=rkind) :: pi
+      
+      real(kind=rkind) :: sin_T
+      
+      if (T >= Tf) then
+        
+        fac = 0
+        
+      else if (T < Tr .or. Tr >= Tf) then
+        
+        fac = 1
+        
+      else
+        
+        pi = 4*atan(1.0_rkind)
+        
+        sin_T = (Tr - T)/(Tr - Tf)
+        
+        fac = sin(sin_T*pi + pi/2)/2.0_rkind + 0.5_rkind
+        
+      end if
+      
+    end function reg_factor
+    
+    
+    !> integral of the regularized dh_l/dT over (Tlow, Tf), with Tr <= Tlow <= Tf, by the composite
+    !! three point Gauss-Legendre rule with a fixed number of subintervals, so that the result is a
+    !! smooth function of Tlow (the regularization factor is continuously differentiable)
+    function dhldT_integral(Tlow, Tf) result(val)
+      use typy
+      
+      !> lower bound of the integral [K]
+      real(kind=rkind), intent(in) :: Tlow
+      !> freezing temperature, the upper bound of the integral [K]
+      real(kind=rkind), intent(in) :: Tf
+      !> return value: integral of dh_l/dT [m]
+      real(kind=rkind) :: val
+      
+      !> number of subintervals
+      integer(kind=ikind), parameter :: nsub = 8
+      
+      real(kind=rkind), dimension(3) :: nodes_gl
+      
+      real(kind=rkind), dimension(3) :: weights_gl
+      
+      real(kind=rkind) :: width
+      
+      real(kind=rkind) :: midpoint
+      
+      integer(kind=ikind) :: i
+      
+      integer(kind=ikind) :: j
+      
+      nodes_gl = (/-sqrt(0.6_rkind), 0.0_rkind, sqrt(0.6_rkind)/)
+      
+      weights_gl = (/5.0_rkind/9.0_rkind, 8.0_rkind/9.0_rkind, 5.0_rkind/9.0_rkind/)
+      
+      width = (Tf - Tlow)/nsub
+      
+      val = 0
+      
+      do i = 1, nsub
+        
+        midpoint = Tlow + (i - 0.5_rkind)*width
+        
+        do j = 1, 3
+          
+          val = val + width/2.0_rkind*weights_gl(j)*dhldT(T = midpoint + width/2.0_rkind*nodes_gl(j), Tf = Tf)
+          
+        end do
+        
+      end do
+      
+    end function dhldT_integral
+    
+    
+    !> regularized Clausius-Clapeyron derivative dh_l/dT = fac(T) L_f/(g T) [m/K]
     function dhldT(T, Tf) result(val)
       use typy
       use global_objs
       
-      real(kind=rkind), intent(in) :: T, Tf
-      real(kind=rkind) :: fac, val    
-      real(kind=rkind) :: pi, sin_T, sin_out
+      !> temperature [K]
+      real(kind=rkind), intent(in) :: T
+      !> freezing temperature [K]
+      real(kind=rkind), intent(in) :: Tf
+      !> return value [m/K]
+      real(kind=rkind) :: val
       
-      !Tf = Tfk
-      
-
-      if (T > Tf) then
-      !> melting
-        fac = 0
-      else
-        if(T < Tr) then
-            fac = 1
-        else
-        !> freezing sigmoid function
-            pi = 4*atan(1.0_rkind)
-            sin_T = (Tr - T)/(Tr-Tf)
-            sin_out = sin(sin_T*pi+pi/2)
-            fac = sin_out/2_rkind+0.5_rkind
-        end if
-      end if
-      val = fac*Lf/grav/T
+      val = reg_factor(T, Tf)*Lf/grav/T
           
     end function dhldT
     
@@ -193,7 +552,7 @@ module freeze_helper
       
       layer = elements%material(el)
       
-      thl = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      thl = thetal(pde(wat), layer, quadpnt)
       thall = vangen_fr(pde(wat), layer, quadpnt)
       thice = thall - thl
       rho = (thl * rho_wat(quadpnt) + thice * rho_ice)/thall
@@ -217,10 +576,10 @@ module freeze_helper
         print *, "exited from freeze_helper::Q_reduction"
         ERROR STOP
       end if
-      select case (drutes_config%name)
-        case ("freeze", "LTNE")
-          thl = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
-       case("ICENE")
+      select case (frz_model)
+        case (frz_lte, frz_ltne)
+          thl = thetal(pde(wat), layer, quadpnt)
+       case(frz_icene)
           thl = vangen_fr(pde(wat), layer, quadpnt)
        end select 
       thice = thetai(pde(wat), layer, quadpnt)
@@ -252,10 +611,10 @@ module freeze_helper
 
       
       if (present(tensor)) then
-        select case (drutes_config%name)
-          case ("freeze", "LTNE")
-            call mualem_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/), tensor = Klt(1:D, 1:D))
-          case("ICENE")
+        select case (frz_model)
+          case (frz_lte, frz_ltne)
+            Klt(1:D, 1:D) = kl_rel(layer, quadpnt)*freeze_par(layer)%Ks
+          case(frz_icene)
             call mualem_fr(pde(wat), layer, quadpnt, tensor = Klt(1:D, 1:D))
         end select 
         if(qlt_log) then
@@ -297,7 +656,7 @@ module freeze_helper
     
       real(kind=rkind) :: temp_C
     
-      temp_C = pde(heat_proc)%getval(quadpnt)-273.15
+      temp_C = temp_qp(quadpnt)-273.15
       if (present(T)) then
         temp_C = T
       end if
@@ -306,107 +665,107 @@ module freeze_helper
       
     end function surf_tens_deriv
     
-    subroutine linspace(from, to, array)
-        real(kind=rkind), intent(in) :: from, to
-        real(kind=rkind), intent(out) :: array(:)
-        real(kind=rkind) :: range
-        integer :: n, i
-        n = size(array)
-        range = to - from
-
-        if (n == 0) return
-
-        if (n == 1) then
-            array(1) = from
-            return
-        end if
-        do i=1, n
-            array(i) = from + range * (i - 1) / (n - 1)
-        end do
-    end subroutine
     
+    !> pressure head of the liquid (unfrozen) water [m], Clausius-Clapeyron with the regularized dh_l/dT
+    !! (Bloecher and Kuraz, eq. 5 and A.1-A.3): h_l = h_w + int_Tf^T fac(T) L_f/(g T) dT, i.e.
+    !! h_l = h_w - int_{max(T,Tr)}^Tf dh_l/dT dT + L_f/g ln(T/Tr) for T < Tr
     function hl(pde_loc, layer, quadpnt, x) result(val)
       use typy
       use global_objs
       use freeze_globs
       use pde_objs
       
+      !> pde object (not used, the water and heat solutions are taken from pde(wat) and pde(heat_proc))
       class(pde_str), intent(in) :: pde_loc
+      !> material ID
       integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
       type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
       real(kind=rkind), dimension(:), intent(in), optional    :: x
-      real(kind=rkind) :: val, T_f, fac, dif, T1K, T2K, T_threshK
-      real(kind=rkind) :: hw, temp, tempK, midtemp,  Tstart, diffx
-      real(kind=rkind) :: integ, integ2, integ3, integ4
-      real(kind=rkind) :: sin_T, sin_out, pi
-      real(kind=rkind) :: T_threshK99, meanKs
+      !> return value: pressure head of the liquid water [m]
+      real(kind=rkind) :: val
+      
+      real(kind=rkind) :: hw
+      
+      real(kind=rkind) :: temp
+      
+      real(kind=rkind) :: T_f
+      
       type(integpnt_str) :: quadpnt_loc
-      real(kind=rkind), dimension(:), allocatable :: intpoints
-      integer :: n, i
+      
+      logical :: cached
+      
+      cached = .false.
+      
+      if (present(quadpnt)) then
+      
+        cached = qp_cache_on(quadpnt)
+        
+      end if
+      
+      if (cached) then
+      
+        if (qp_cache_get(hl_cache, quadpnt, val)) RETURN
+        
+      end if
+      
       quadpnt_loc = quadpnt
+      
       quadpnt_loc%preproc=.true.
       
-      select case (drutes_config%name)
-        case ("ICENE")
-          val = pde(wat)%getval(quadpnt_loc)
-        case ("freeze", "LTNE")
-        hw = pde(wat)%getval(quadpnt_loc)
-        if(hw > 0) then
-          hw = 0
-        end if
-        temp = pde(heat_proc)%getval(quadpnt)
-        T_f = T_fr(pde(wat), layer, quadpnt)
-        if(temp < T_f) then
-            if(temp  < Tr) then
-              fac = 1 
-            else
-            !> freezing sign function
-              pi = 4*atan(1.0_rkind)
-              sin_T = (Tr -temp)/(Tr-T_f)
-              sin_out = sin(sin_T*pi+pi/2)
-              fac = sin_out/2_rkind+0.5_rkind
-            end if
-            tempK = temp
-            T_threshK99 = Tr
-            if(fac > 0.99_rkind) then
-                dif = T_f-T_threshK99
-                Tstart = T_threshK99
-            else
-                dif = T_f-TempK   
-                Tstart = TempK
-            end if
-            meanKs = sum(freeze_par(layer)%Ks)/max(1,size(freeze_par(layer)%Ks))*8.64e+6
-            if(meanKS < 10) then
-                meanKS = 10
-            end if
-            if(meanKS > 25) then
-                meanKs = 25
-            end if
-            diffx = (T_f-T_threshK99)/(meanKs*0.75)
-            if((T_f-T_threshK99) < 1.0) then
-                diffx = 0.1
-            end if
-            n = nint(dif/diffx)+1
-            allocate(intpoints(n))
-            call linspace(from=Tstart, to=T_f, array=intpoints)
-            val = hw
-            do i=1,n-1
-              val = val + gaussianint(start = intpoints(i+1), end = intpoints(i), Tf = T_f)
-            end do
-            if(fac > 0.99_rkind) then
-                val = val + Lf/grav*log(tempK/T_threshK99)
-            end if
-        else
-            val = hw
-        end if
+      select case (frz_model)
+      
+        case (frz_icene)
         
-        if(isnan(val)) then
-            print*, "hw is not a number! from freeze_helper::hl"
-            print*, "hw", hw
-            print*, "temp", temp
-            print*, pde(wat)%getval(quadpnt)
-        end if
-     end select
+          val = pde(wat)%getval(quadpnt_loc)
+          
+        case (frz_lte, frz_ltne)
+        
+          hw = min(pde(wat)%getval(quadpnt_loc), 0.0_rkind)
+          
+          temp = temp_qp(quadpnt)
+          
+          T_f = T_fr(pde(wat), layer, quadpnt)
+          
+          if (temp >= T_f) then
+          
+            val = hw
+            
+          else if (Tr >= T_f) then
+          
+            val = hw + Lf/grav*log(temp/T_f)
+            
+          else
+          
+            val = hw - dhldT_integral(max(temp, Tr), T_f)
+            
+            if (temp < Tr) then
+            
+              val = val + Lf/grav*log(temp/Tr)
+              
+            end if
+            
+          end if
+          
+          if (isnan(val)) then
+          
+            print *, "h_l is not a number! from freeze_helper::hl"
+            
+            print *, "hw", hw
+            
+            print *, "temp", temp
+            
+          end if
+          
+      end select
+      
+      if (cached) then
+      
+        call qp_cache_put(hl_cache, quadpnt, val)
+        
+      end if
+      
     end function hl
     
     
@@ -429,19 +788,19 @@ module freeze_helper
         print *, "exited from freeze_helper::thetai"
         ERROR STOP
       end if
-      select case (drutes_config%name)
-        case ("freeze", "LTNE")
-            thl = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      select case (frz_model)
+        case (frz_lte, frz_ltne)
+            thl = thetal(pde(wat), layer, quadpnt)
             thall = vangen_fr(pde(wat), layer, quadpnt)
             val = thall - thl
-        case("ICENE")
+        case(frz_icene)
           val = pde(ice)%getval(quadpnt)
       end select
       
-      select case (freeze_par(layer)%material)
-          case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+          case (mat_soil)
             continue
-          case ("Snow")
+          case (mat_snow)
             continue
       end select
         !val = rho_wat(quadpnt)/rho_ice*val
@@ -472,10 +831,10 @@ module freeze_helper
       
 
       
-      select case (freeze_par(layer)%material)
-        case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+        case (mat_soil)
           Tf = T_fr(pde(wat), layer, quadpnt)
-          T = pde(heat_proc)%getval(quadpnt)
+          T = temp_qp(quadpnt)
           theta_ice = pde(ice)%getval(quadpnt)
           if(T .LE. Tf) then
             theta_ice = pde(ice)%getval(quadpnt)
@@ -487,9 +846,9 @@ module freeze_helper
           else 
             val = 0
           end if        
-        case ("Snow")
+        case (mat_snow)
           Tf = T_fr(pde(wat), layer, quadpnt)
-          T = pde(heat_proc)%getval(quadpnt)
+          T = temp_qp(quadpnt)
           theta_ice = pde(ice)%getval(quadpnt)
           theta_l = vangen_fr(pde(wat), layer, quadpnt)
           th_air = thetas(pde_loc, layer, quadpnt)-theta_l
@@ -542,8 +901,25 @@ module freeze_helper
       type(integpnt_str), intent(in), optional :: quadpnt
       real(kind=rkind), dimension(:), intent(in), optional    :: x
       real(kind=rkind) :: val
+      
+      logical :: cached
+      
+      cached = qp_cache_on(quadpnt)
+      
+      if (cached) then
+      
+        if (qp_cache_get(thl_cache, quadpnt, val)) RETURN
+        
+      end if
 
       val = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      
+      if (cached) then
+      
+        call qp_cache_put(thl_cache, quadpnt, val)
+        
+      end if
+      
     end function thetal
 
     function hw_cl(pde_loc, layer, quadpnt, x) result(val)
@@ -565,10 +941,10 @@ module freeze_helper
       
       quadpnt_loc = quadpnt
       quadpnt_loc%preproc=.true.
-      select case (drutes_config%name)
-        case ("freeze", "LTNE")
+      select case (frz_model)
+        case (frz_lte, frz_ltne)
           val = pde(wat)%getval(quadpnt_loc)
-        case("ICENE")
+        case(frz_icene)
 		  minice = 0_rkind
 		  theta_l = vangen_fr(pde(wat), layer, quadpnt)
 		  
@@ -600,9 +976,9 @@ module freeze_helper
       real(kind=rkind) :: hcl
       
       
-      select case (freeze_par(layer)%material)
-        case ("Soil")
-		  T = pde(heat_proc)%getval(quadpnt)
+      select case (freeze_par(layer)%mat_id)
+        case (mat_soil)
+		  T = temp_qp(quadpnt)
 		  T_f = T_fr(pde(wat), layer, quadpnt)
 		  if(T < T_f) then
 			hcl = hw_cl(pde(wat), layer, quadpnt) + Lf/grav*log(T/T_f) 
@@ -610,7 +986,7 @@ module freeze_helper
 		  else 
 			val = vangen_fr(pde(wat), layer, quadpnt)
 		  end if
-         case ("Snow")
+         case (mat_snow)
         val = vangen_fr(pde(wat), layer, quadpnt)
       end select
 
@@ -629,14 +1005,14 @@ module freeze_helper
     
     
       
-      select case (freeze_par(layer)%material)
-          case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+          case (mat_soil)
             val = freeze_par(layer)%ths
-          case ("Snow")
-            select case (drutes_config%name)
-              case ("freeze", "LTNE")
+          case (mat_snow)
+            select case (frz_model)
+              case (frz_lte, frz_ltne)
                val = freeze_par(layer)%ths
-              case("ICENE")
+              case(frz_icene)
                val = 1-pde(ice)%getval(quadpnt)
                if(val < freeze_par(layer)%Thr) then
                  print*, val
@@ -892,6 +1268,8 @@ module freeze_helper
       class(pde_str), intent(in out) :: pde_loc
       integer(kind=ikind) :: i, j, k,l, m, layer, D
       real(kind=rkind) :: value
+      !> elevation head of the node [m]
+      real(kind=rkind) :: elev
       
       D = drutes_config%dimen
       select case (freeze_par(1_ikind)%icondtypeRE)
@@ -906,6 +1284,13 @@ module freeze_helper
           k = elements%data(i,j)
           l = nodes%edge(k)
           m = pde_loc%permut(k)
+          ! elevation head, the same as in getval_retotfr: in 1D the angle is the inclination of the column,
+          ! in 2D and 3D anisoangle describes the anisotropy of K and the last coordinate is vertical
+          if (D > 1) then
+            elev = nodes%data(k,D)
+          else
+            elev = nodes%data(k,D)*cos(4*atan(1.0_rkind)/180*freeze_par(layer)%anisoangle(1))
+          end if
           if (m == 0) then
             call pde_loc%bc(l)%value_fnc(pde_loc, i, j, value)
             pde_loc%solution(k) =  value 
@@ -914,11 +1299,10 @@ module freeze_helper
               case("H_tot")
                 pde_loc%solution(k) = freeze_par(layer)%initcond !+ nodes%data(k,1)
               case("hpres")
-                pde_loc%solution(k) = freeze_par(layer)%initcond + &
-                nodes%data(k,D)*cos(4*atan(1.0_rkind)/180*freeze_par(layer)%anisoangle(1))
+                pde_loc%solution(k) = freeze_par(layer)%initcond + elev
               case("theta")
                 value = inverse_vangen_fr(pde_loc, layer, x=(/freeze_par(layer)%initcond/))
-                pde_loc%solution(k) = value + nodes%data(k,D)*cos(4*atan(1.0_rkind)/180*freeze_par(layer)%anisoangle(1))
+                pde_loc%solution(k) = value + elev
             end select
           end if
         end do   
@@ -987,6 +1371,9 @@ module freeze_helper
       select case (freeze_par(1)%icondtype)
         case("input")
           call map1d2dJ(pde_loc,"drutes.conf/freeze/Tini.in", correct_h = .false.)
+          
+          ! Tini.in is in degrees Celsius, the model computes in Kelvin
+          pde_loc%solution = pde_loc%solution + Tfk
         case("value")
           do i=1, elements%kolik
             layer = elements%material(i)
@@ -1023,6 +1410,9 @@ module freeze_helper
       select case (freeze_par(1_ikind)%icondtypeTs)
         case("input")
           call map1d2dJ(pde_loc,"drutes.conf/freeze/Tini_s.in", correct_h = .false.)
+          
+          ! Tini_s.in is in degrees Celsius, the model computes in Kelvin
+          pde_loc%solution = pde_loc%solution + Tfk
         case("value")
           do i=1, elements%kolik
             layer = elements%material(i)
@@ -1069,10 +1459,19 @@ module freeze_helper
       
       real(kind=rkind), dimension(3) :: xyz
       integer(kind=ikind) :: D, layer
+      logical :: cached
       
 
            
       if (quadpnt%preproc) then
+      
+        cached = qp_cache_on(quadpnt)
+        
+        if (cached) then
+        
+          if (qp_cache_get(hw_cache, quadpnt, val)) RETURN
+          
+        end if
       
         D = drutes_config%dimen
              
@@ -1083,6 +1482,12 @@ module freeze_helper
         else
           layer = get_layer(quadpnt)
           val = getvalp1(pde_loc, quadpnt) - xyz(D)*cos(4*atan(1.0_rkind)/180*freeze_par(layer)%anisoangle(1))
+        end if
+        
+        if (cached) then
+        
+          call qp_cache_put(hw_cache, quadpnt, val)
+          
         end if
         
         
@@ -1168,6 +1573,10 @@ module freeze_helper
     end function inverse_vangen_fr
     
     
+    !> coolant (Robin) boundary condition of the heat equation: inflow hc*(T_ext - T), T_ext from the boundary
+    !! value or the time series, hc read after the heat boundary lines (code 3); implicit, integrated by the core on the boundary facets (code 5,
+    !! valarray = (alpha, u_ext, q_0), bc%robin set in frz_pointers). It was an explicit flux with T from the
+    !! previous time level.
     subroutine freeze_coolant_bc(pde_loc, el_id, node_order, value, code, array, bcpts) 
       use typy
       use globals
@@ -1175,49 +1584,74 @@ module freeze_helper
       use pde_objs
       use re_globals
 
+      !> pde object of the heat equation
       class(pde_str), intent(in) :: pde_loc
-      integer(kind=ikind), intent(in)  :: el_id, node_order
+      !> element ID
+      integer(kind=ikind), intent(in)  :: el_id
+      !> local node order in the element
+      integer(kind=ikind), intent(in)  :: node_order
+      !> external temperature T_ext [K] (the core convention for Robin conditions)
       real(kind=rkind), intent(out), optional    :: value
+      !> boundary type: 5 = Robin
       integer(kind=ikind), intent(out), optional :: code
-      !> unused for this model (implementation for Robin boundary)
+      !> Robin values: (1) transfer coefficient [W.m^-2.K^-1], (2) T_ext [K], (3) additional flux 0
       real(kind=rkind), dimension(:), intent(out), optional :: array
+      !> boundary points (not used)
       type(bcpts_str), intent(in), optional :: bcpts
      
-
-      integer(kind=ikind) :: i, edge_id, j
-      real(kind=rkind), dimension(3) :: gravflux, bcflux
-      real(kind=rkind) :: bcval, gfluxval, T
-      integer :: i1
-      type(integpnt_str) :: quadpnt
-      integer(kind=ikind) :: layer
+      integer(kind=ikind) :: edge_id
       
-      if (present(value)) then
-        edge_id = nodes%edge(elements%data(el_id, node_order))        
-        if (pde_loc%bc(edge_id)%file) then
-          j = bc_series_record(pde_loc%bc(edge_id), time)
-
-          quadpnt%type_pnt = ndpt
-          quadpnt%column=1
-          quadpnt%order = elements%data(el_id,node_order)
-          T =  pde_loc%getval(quadpnt)
-          bcval = -hc*(T-pde_loc%bc(edge_id)%series(j,2))
-          value = bcval
-        else
-          quadpnt%type_pnt = ndpt
-          quadpnt%column=1
-          quadpnt%order = elements%data(el_id,node_order)
-          T =  pde_loc%getval(quadpnt)
-          bcval = -hc*(T-pde_loc%bc(edge_id)%value)
-          value = bcval
-        end if
-      end if
+      integer(kind=ikind) :: j
+      
+      real(kind=rkind) :: T_ext
+      
       if (present(code)) then
-        code = 2
+      
+        code = 5
+        
+      end if
+      
+      if (present(value) .or. present(array)) then
+      
+        edge_id = nodes%edge(elements%data(el_id, node_order))
+        
+        if (pde_loc%bc(edge_id)%file) then
+        
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+          
+          T_ext = pde_loc%bc(edge_id)%series(j,2)
+          
+        else
+        
+          T_ext = pde_loc%bc(edge_id)%value
+          
+        end if
+        
+        if (present(value)) then
+        
+          value = T_ext
+          
+        end if
+        
+        if (present(array)) then
+        
+          array = 0.0_rkind
+          
+          array(1) = hc
+          
+          array(2) = T_ext
+          
+        end if
+        
       end if
 
     end subroutine freeze_coolant_bc
     
     
+    !> coolant (Robin) boundary condition of the heat equation: inflow hcbot*(T_ext - T), T_ext from the boundary
+    !! value or the time series, hcbot read after the heat boundary lines (code 42); implicit, integrated by the core on the boundary facets (code 5,
+    !! valarray = (alpha, u_ext, q_0), bc%robin set in frz_pointers). It was an explicit flux with T from the
+    !! previous time level.
     subroutine freeze_coolant_bc_bot(pde_loc, el_id, node_order, value, code, array, bcpts) 
       use typy
       use globals
@@ -1225,43 +1659,65 @@ module freeze_helper
       use pde_objs
       use re_globals
 
+      !> pde object of the heat equation
       class(pde_str), intent(in) :: pde_loc
-      integer(kind=ikind), intent(in)  :: el_id, node_order
+      !> element ID
+      integer(kind=ikind), intent(in)  :: el_id
+      !> local node order in the element
+      integer(kind=ikind), intent(in)  :: node_order
+      !> external temperature T_ext [K] (the core convention for Robin conditions)
       real(kind=rkind), intent(out), optional    :: value
+      !> boundary type: 5 = Robin
       integer(kind=ikind), intent(out), optional :: code
-      !> unused for this model (implementation for Robin boundary)
+      !> Robin values: (1) transfer coefficient [W.m^-2.K^-1], (2) T_ext [K], (3) additional flux 0
       real(kind=rkind), dimension(:), intent(out), optional :: array
+      !> boundary points (not used)
       type(bcpts_str), intent(in), optional :: bcpts
-
-      integer(kind=ikind) :: i, edge_id, j
-      real(kind=rkind), dimension(3) :: gravflux, bcflux
-      real(kind=rkind) :: bcval, gfluxval, T
-      integer :: i1
-      type(integpnt_str) :: quadpnt
-      integer(kind=ikind) :: layer
+     
+      integer(kind=ikind) :: edge_id
       
-      if (present(value)) then
-        edge_id = nodes%edge(elements%data(el_id, node_order))        
-        if (pde_loc%bc(edge_id)%file) then
-          j = bc_series_record(pde_loc%bc(edge_id), time)
-
-          quadpnt%type_pnt = ndpt
-          quadpnt%column=1
-          quadpnt%order = elements%data(el_id,node_order)
-          T =  pde_loc%getval(quadpnt)
-          bcval = -hcbot*(T-pde_loc%bc(edge_id)%series(j,2))
-          value = bcval
-        else
-          quadpnt%type_pnt = ndpt
-          quadpnt%column=1
-          quadpnt%order = elements%data(el_id,node_order)
-          T =  pde_loc%getval(quadpnt)
-          bcval = -hcbot*(T-pde_loc%bc(edge_id)%value)
-          value = bcval
-        end if
-      end if
+      integer(kind=ikind) :: j
+      
+      real(kind=rkind) :: T_ext
+      
       if (present(code)) then
-        code = 2
+      
+        code = 5
+        
+      end if
+      
+      if (present(value) .or. present(array)) then
+      
+        edge_id = nodes%edge(elements%data(el_id, node_order))
+        
+        if (pde_loc%bc(edge_id)%file) then
+        
+          j = bc_series_record(pde_loc%bc(edge_id), time)
+          
+          T_ext = pde_loc%bc(edge_id)%series(j,2)
+          
+        else
+        
+          T_ext = pde_loc%bc(edge_id)%value
+          
+        end if
+        
+        if (present(value)) then
+        
+          value = T_ext
+          
+        end if
+        
+        if (present(array)) then
+        
+          array = 0.0_rkind
+          
+          array(1) = hcbot
+          
+          array(2) = T_ext
+          
+        end if
+        
       end if
 
     end subroutine freeze_coolant_bc_bot

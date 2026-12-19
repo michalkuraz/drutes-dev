@@ -11,6 +11,7 @@ module freeze_fnc
   public :: capacityTsTs, thermal_p, diffTsTs, heat_flux_s_LTNE
   public :: T_m, qsl_neg, qsl_pos
   public :: dCpdhw, dCpdT, dCpdhl, diffTh
+  public :: freeze_wat_storage, freeze_energy, zerord_mixed_wat, zerord_mixed_heat
         
       
   
@@ -34,7 +35,7 @@ module freeze_fnc
       real(kind=rkind)                :: val, C_hl, C_hw
 
       C_hw = vangen_elast_fr(pde(wat), layer, quadpnt)
-      C_hl = vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      C_hl = capacity_l(layer, quadpnt)
       val = C_hw-C_hl
 
     end function dice_dhw
@@ -59,8 +60,8 @@ module freeze_fnc
       !> temperature in K
       real(kind=rkind) :: temp_K
       
-      C_hl = vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      C_hl = capacity_l(layer, quadpnt)
+      temp_K = temp_qp(quadpnt)
       val = -C_hl*dhldT(temp_K, T_fr(pde(wat), layer, quadpnt))
     end function dice_dT
     !> Capacity term due to pressure head for flow model
@@ -86,12 +87,12 @@ module freeze_fnc
 
       C_hw = vangen_elast_fr(pde(wat), layer, quadpnt)
 
-      select case (drutes_config%name)
-        case ("freeze")
+      select case (frz_model)
+        case (frz_lte)
           val = C_hw+dice_dhw(pde_loc, layer, quadpnt)*(rho_ice/rho_wat(quadpnt)-1)
-         case ("LTNE")
+         case (frz_ltne)
            val = C_hw+dice_dhw(pde_loc, layer, quadpnt)*(rho_ice/rho_wat(quadpnt)-1)
-         case ("ICENE")
+         case (frz_icene)
          ! C_hl here
            val = C_hw
         case default
@@ -145,12 +146,12 @@ module freeze_fnc
       integer(kind=ikind):: edge_id, kolik
     
 
-      select case (drutes_config%name)
-        case ("freeze")
+      select case (frz_model)
+        case (frz_lte)
           val = (rho_ice/rho_wat(quadpnt)-1)*dice_dT(pde_loc, layer, quadpnt)       
-        case ("LTNE")
+        case (frz_ltne)
             val = (rho_ice/rho_wat(quadpnt)-1)*dice_dT(pde_loc, layer, quadpnt)         
-        case ("ICENE")
+        case (frz_icene)
            val = 0
         case default
           print *, "procedure called when unexpected problem name"
@@ -219,7 +220,7 @@ module freeze_fnc
       !> viscosity at given temperature
       real(kind=rkind):: u_temp
       
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
       if(temp_K < 263.15) then
         ! formulation only valid until supercool temperature of -10 deg C
         u_temp=exp(ul_a+ul_b/(ul_c+263.15))/1000_rkind
@@ -228,10 +229,10 @@ module freeze_fnc
       end if 
       if (present(tensor)) then
         if(present(quadpnt)) then 
-          select case (drutes_config%name)
-            case ("freeze", "LTNE")
-              call mualem_fr(pde(wat), layer, x = (/hl(pde(wat), layer, quadpnt)/), tensor = tensor)
-            case("ICENE")
+          select case (frz_model)
+            case (frz_lte, frz_ltne)
+              tensor = kl_rel(layer, quadpnt)*freeze_par(layer)%Ks
+            case(frz_icene)
               call mualem_fr(pde(wat), layer, quadpnt, tensor = tensor)
             end select
           if(isnan(tensor(1,1))) then
@@ -277,7 +278,7 @@ module freeze_fnc
       !> viscosity at given temperature
       real(kind=rkind):: u_temp
         
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
       
       if(temp_K < 263.15) then
        ! formulation only valid until supercool temperature of -10 deg C
@@ -292,12 +293,12 @@ module freeze_fnc
         if (present(quadpnt)) then
           call Kliquid_temp(pde(wat), layer, quadpnt, tensor = Klt(1:D, 1:D))
 
-          select case (drutes_config%name)
-            case ("freeze", "LTNE")
-              call mualem_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/), tensor = Klh(1:D, 1:D))
+          select case (frz_model)
+            case (frz_lte, frz_ltne)
+              Klh(1:D, 1:D) = kl_rel(layer, quadpnt)*freeze_par(layer)%Ks
               Klh(1:D,1:D) = 10**(-Omega*Q_reduction(layer, quadpnt))*Klh(1:D, 1:D)*ul_20/u_temp
               tensor = (Klt(1:D, 1:D)*ul_20/u_temp + dhldT(temp_K, T_fr(pde(wat), layer, quadpnt))*Klh(1:D,1:D))
-            case ("ICENE")
+            case (frz_icene)
                 tensor = Klt(1:D, 1:D)*ul_20/u_temp
             case default
                 print *, "procedure called when unexpected problem name"
@@ -336,7 +337,7 @@ module freeze_fnc
       
 
         C_hw = vangen_elast_fr(pde(wat), layer, quadpnt)
-        C_hl =  vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+        C_hl =  capacity_l(layer, quadpnt)
         val = freeze_par(layer)%Cl*rho_wat(quadpnt)*C_hl
         val = val+freeze_par(layer)%Ci*rho_ice*(C_hw-C_hl)
         val = val -freeze_par(layer)%Ca*rho_air*C_hw 
@@ -388,8 +389,8 @@ module freeze_fnc
       !> temperature in K
       real(kind = rkind) :: temp_K
       
-      temp_K = pde(heat_proc)%getval(quadpnt)
-      C_hl =  vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      temp_K = temp_qp(quadpnt)
+      C_hl =  capacity_l(layer, quadpnt)
       val = freeze_par(layer)%Cl*rho_wat(quadpnt)
       val = (val-freeze_par(layer)%Ci*rho_ice)*C_hl*dhldT(temp_K, T_fr(pde(wat), layer, quadpnt))
         
@@ -417,20 +418,20 @@ module freeze_fnc
       real(kind = rkind):: temp_K
       integer(kind = ikind):: kolik, edge_id
       
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
 
-      select case (drutes_config%name)
-        case ("freeze")
+      select case (frz_model)
+        case (frz_lte)
           val = -dice_dhw(pde_loc, layer, quadpnt)*Lf*rho_ice
           dcpdhw_val = dCpdhw(pde_loc, layer, quadpnt)
-          val = val+temp_K*dcpdhw_val     
-        case ("LTNE")
+          val = val+(temp_K - T_ref)*dcpdhw_val     
+        case (frz_ltne)
           val = -dice_dhw(pde_loc, layer, quadpnt)*Lf*rho_ice
           dcpdhw_val = dCpdhw(pde_loc, layer, quadpnt)
-          val = val+temp_K*dcpdhw_val 
-        case ("ICENE")
+          val = val+(temp_K - T_ref)*dcpdhw_val 
+        case (frz_icene)
           dcpdhl_val = dCpdhl(pde_loc, layer, quadpnt)
-          val = temp_K*dcpdhl_val 
+          val = (temp_K - T_ref)*dcpdhl_val 
         case default
         print *, "procedure called when unexpected problem name"
         print *, "exited from freeze_fnc::capacityTh"
@@ -503,10 +504,10 @@ module freeze_fnc
 
       thice = thetai(pde(wat), layer, quadpnt)
       
-      select case (drutes_config%name)
-        case ("freeze", "LTNE")
-          theta = vangen_fr(pde(wat), layer, x = (/hl(pde(wat), layer, quadpnt)/))
-        case("ICENE")
+      select case (frz_model)
+        case (frz_lte, frz_ltne)
+          theta = thetal(pde(wat), layer, quadpnt)
+        case(frz_icene)
           theta = vangen_fr(pde(wat), layer, quadpnt)
       end select 
       ths = thetas(pde(wat), layer, quadpnt)
@@ -517,9 +518,9 @@ module freeze_fnc
       if(th_air < 0) then
         th_air = 0
       end if
-      temp_K = pde(heat_proc)%getval(quadpnt)
-      select case (drutes_config%name)
-        case ("LTNE")
+      temp_K = temp_qp(quadpnt)
+      select case (frz_model)
+        case (frz_ltne)
             if(air) then
                 C_P = wat_dens*freeze_par(layer)%Cl*theta&
                 +rho_air*freeze_par(layer)%Ca*th_air&
@@ -529,28 +530,28 @@ module freeze_fnc
                 +freeze_par(layer)%Ci*thice*rho_ice
             end if
             val = C_P    
-            val = val + temp_K*dCpdT(pde_loc, layer, quadpnt)
+            val = val + (temp_K - T_ref)*dCpdT(pde_loc, layer, quadpnt)
             val = val- dice_dT(pde_loc, layer, quadpnt)*Lf*rho_ice
-        case("freeze")
+        case(frz_lte)
           val =  freeze_par(layer)%Cl*wat_dens*theta
-          select case (freeze_par(layer)%material)
-          case ("Soil")
+          select case (freeze_par(layer)%mat_id)
+          case (mat_soil)
             val = val + freeze_par(layer)%Cs*rho_soil*vol_soil + freeze_par(layer)%Ca*rho_air*th_air
             val = freeze_par(layer)%Ci*rho_ice*thice + val 
-          case ("Snow")
+          case (mat_snow)
             val = val + freeze_par(layer)%Ca*rho_air*th_air + freeze_par(layer)%Ci*rho_ice*(thice)
           end select
-          val = val + temp_K*dCpdT(pde_loc, layer, quadpnt)
-          C_hl = vangen_elast_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+          val = val + (temp_K - T_ref)*dCpdT(pde_loc, layer, quadpnt)
+          C_hl = capacity_l(layer, quadpnt)
           val = val - dice_dT(pde_loc, layer, quadpnt)*Lf*rho_ice
 
-        case("ICENE")
+        case(frz_icene)
           val =  freeze_par(layer)%Cl*wat_dens*theta
-          select case (freeze_par(layer)%material)
-          case ("Soil")
+          select case (freeze_par(layer)%mat_id)
+          case (mat_soil)
             val = val + freeze_par(layer)%Cs*rho_soil*vol_soil + freeze_par(layer)%Ca*rho_air*th_air
             val = freeze_par(layer)%Ci*rho_ice*thice + val 
-          case ("Snow")
+          case (mat_snow)
             val = val + freeze_par(layer)%Ca*rho_air*th_air + freeze_par(layer)%Ci*rho_ice*(thice)
           end select
 
@@ -617,9 +618,9 @@ module freeze_fnc
       real(kind=rkind)                :: val
       !> temperature in K
       real(kind=rkind) temp_K
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
 
-      val =  temp_K*dcpdice(pde_loc, layer, quadpnt)-Lf*rho_ice
+      val =  (temp_K - T_ref)*dcpdice(pde_loc, layer, quadpnt)-Lf*rho_ice
     end function capacityTice 
     !> dispersion for heat flow model
 
@@ -649,22 +650,28 @@ module freeze_fnc
       real(kind = rkind),dimension(3):: ths
       
       D = drutes_config%dimen
-      select case (drutes_config%name)
-        case ("LTNE")
+      
+      ! tensor is intent(out): only the diagonal is set below, the off-diagonal terms (2D, 3D) must be zero
+      if (present(tensor)) then
+        tensor(1:D, 1:D) = 0.0_rkind
+      end if
+      
+      select case (frz_model)
+        case (frz_ltne)
           ths = thetas(pde(wat), layer, quadpnt)
           if (present(tensor)) then
             do i= 1, D
               tensor(i,i) =  thermal_p(pde(heat_proc),layer, quadpnt)*ths(1)
             end do
           end if
-        case("freeze")
+        case(frz_lte)
           thermal_conduct = thermal_k(pde(heat_proc),layer, quadpnt)
           if (present(tensor)) then
             do i= 1, D
               tensor(i,i) =  thermal_conduct(i)
             end do
           end if
-        case("ICENE")
+        case(frz_icene)
           thermal_conduct = thermal_k(pde(heat_proc),layer, quadpnt)
           if (present(tensor)) then
             do i= 1, D
@@ -672,9 +679,9 @@ module freeze_fnc
             end do
           end if
       end select 
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
       call pde(wat)%pde_fnc(heat_proc)%dispersion(pde(wat), layer, quadpnt, tensor = Klt(1:D, 1:D))
-      tensor(1:D,1:D) = tensor(1:D,1:D) + Klt(1:D,1:D)*freeze_par(layer)%Cl*rho_wat(quadpnt)*temp_K
+      tensor(1:D,1:D) = tensor(1:D,1:D) + Klt(1:D,1:D)*freeze_par(layer)%Cl*rho_wat(quadpnt)*(temp_K - T_ref)
     end subroutine diffTT
     
     subroutine diffTh(pde_loc, layer, quadpnt, x, tensor, scalar)
@@ -699,12 +706,12 @@ module freeze_fnc
       !> temperature in K
       real(kind=rkind)::temp_K
 
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
 
       D = drutes_config%dimen
 
       call pde(wat)%pde_fnc(wat)%dispersion(pde(wat), layer, quadpnt, tensor = Klh(1:D, 1:D))
-      tensor(1:D,1:D) = Klh(1:D,1:D)*temp_K*freeze_par(layer)%Cl*rho_wat(quadpnt)
+      tensor(1:D,1:D) = Klh(1:D,1:D)*(temp_K - T_ref)*freeze_par(layer)%Cl*rho_wat(quadpnt)
       
     end subroutine diffTh
     
@@ -780,16 +787,16 @@ module freeze_fnc
       integer(kind = ikind) :: D, i
       D = drutes_config%dimen
       
-      select case (drutes_config%name)
-        case("freeze")
+      select case (frz_model)
+        case(frz_lte)
           thice = thetai(pde(wat), layer, quadpnt)
-          thl = vangen_fr(pde(wat), layer, x = (/hl(pde(wat), layer, quadpnt)/))
-        case("ICENE")
+          thl = thetal(pde(wat), layer, quadpnt)
+        case(frz_icene)
           thice = abs(pde(ice)%getval(quadpnt))
           thl = vangen_fr(pde(wat), layer, quadpnt)
       end select
-      select case (freeze_par(layer)%material)
-        case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+        case (mat_soil)
           call all_fluxes(pde(wat), layer, quadpnt, flux = flux)
           !> hansson changing campbell
           F = 1+ freeze_par(layer)%F1*thice**freeze_par(layer)%F2
@@ -798,7 +805,7 @@ module freeze_fnc
           do i = 1, D
             val(i) = tk + freeze_par(layer)%beta*freeze_par(layer)%Cl*rho_wat(quadpnt)*abs(flux(i))
           end do 
-        case("Snow")
+        case(mat_snow)
           tk = freeze_par(layer)%snow_density**2*2.5e-6-1.23e-4*freeze_par(layer)%snow_density+0.024
           do i = 1, D
             val(i) = tk
@@ -963,15 +970,24 @@ module freeze_fnc
       integer(kind = ikind) :: code_tmp = 2
       logical, save:: switch = .false.
       real(kind=rkind), dimension(3) :: xyz
+      !> elevation of the boundary node [m]
+      real(kind=rkind) :: elev
+      !> node point for the elevation (total head and pressure head)
+      type(integpnt_str) :: quadpnt_el
       D = drutes_config%dimen
 
-      call getcoor(quadpnt, xyz(1:D))
 
 
       if (present(value)) then
         quadpnt%type_pnt = ndpt
         quadpnt%column = 2 ! otherwise column is random integer number
         quadpnt%order = elements%data(el_id,node_order)
+        ! elevation of the node: H - h_w at the node (consistent with getval_retotfr, incl. the 1D inclination)
+        quadpnt_el = quadpnt
+        quadpnt_el%preproc = .false.
+        elev = pde(wat)%getval(quadpnt_el)
+        quadpnt_el%preproc = .true.
+        elev = elev - pde(wat)%getval(quadpnt_el)
         quadpnt%preproc=.true.
         h = pde(wat)%getval(quadpnt)
         if(h .GE. epsilon(h) .and. .not. switch) then
@@ -989,14 +1005,14 @@ module freeze_fnc
               switch = .false.
               code_tmp = 2
             else
-              select case (drutes_config%name)
-                case("freeze")
-                  bcval = 0 !+ xyz(D)
+              select case (frz_model)
+                case(frz_lte)
+                  bcval = elev
                   code_tmp = 4
-                case("ICENE")
+                case(frz_icene)
                   theta_l = thetas(pde(wat), layer, quadpnt)
                   theta_l = theta_l - pde(ice)%getval(quadpnt)
-                  bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + xyz(D)
+                  bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
                   code_tmp = 4
               end select
             end if
@@ -1015,14 +1031,14 @@ module freeze_fnc
               switch = .false.
               code_tmp = 2
             else
-              select case (drutes_config%name)
-                case("freeze")
-                  bcval = 0 !+ xyz(D)
+              select case (frz_model)
+                case(frz_lte)
+                  bcval = elev
                   code_tmp = 4
-                case("ICENE")
+                case(frz_icene)
                   theta_l = thetas(pde(wat), layer, quadpnt)
                   theta_l = theta_l - pde(ice)%getval(quadpnt)
-                  bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + xyz(D)
+                  bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
                   code_tmp = 4
               end select
             end if
@@ -1069,14 +1085,23 @@ module freeze_fnc
       integer(kind = ikind) :: code_tmp = 2
       logical, save:: switch = .false.
       real(kind=rkind), dimension(3) :: xyz
+      !> elevation of the boundary node [m]
+      real(kind=rkind) :: elev
+      !> node point for the elevation (total head and pressure head)
+      type(integpnt_str) :: quadpnt_el
       D = drutes_config%dimen
 
-      call getcoor(quadpnt, xyz(1:D))
 
       if (present(value)) then
         quadpnt%type_pnt = ndpt
         quadpnt%column = 2 ! otherwise column is random integer number
         quadpnt%order = elements%data(el_id,node_order)
+        ! elevation of the node: H - h_w at the node (consistent with getval_retotfr, incl. the 1D inclination)
+        quadpnt_el = quadpnt
+        quadpnt_el%preproc = .false.
+        elev = pde(wat)%getval(quadpnt_el)
+        quadpnt_el%preproc = .true.
+        elev = elev - pde(wat)%getval(quadpnt_el)
         quadpnt%preproc=.true.
         h = hw_cl(pde(wat), layer, quadpnt)
         if(h .GE. epsilon(h) .and. .not. switch) then
@@ -1096,7 +1121,7 @@ module freeze_fnc
             else
               theta_l = thetas(pde(wat), layer, quadpnt)
               theta_l = theta_l - pde(ice)%getval(quadpnt)
-              bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + xyz(D)
+              bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
               code_tmp = 4
             end if
           else
@@ -1116,7 +1141,7 @@ module freeze_fnc
             else
               theta_l = thetas(pde(wat), layer, quadpnt)
               theta_l = theta_l - pde(ice)%getval(quadpnt)
-              bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + xyz(D)
+              bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
               code_tmp = 4
             end if
           else
@@ -1181,7 +1206,7 @@ module freeze_fnc
           quadpnt%preproc=.true.
           h = pde(wat)%getval(quadpnt)
           
-          if(h .GE. hc) then
+          if(h .GE. hc_infilt) then
             switch = .true.
           else
             switch = .false.
@@ -1228,9 +1253,12 @@ module freeze_fnc
       type(integpnt_str) :: quadpnt
       integer(kind=ikind) :: layer
       real(kind=rkind), dimension(3) :: xyz
+      !> elevation of the boundary node [m]
+      real(kind=rkind) :: elev
+      !> node point for the elevation (total head and pressure head)
+      type(integpnt_str) :: quadpnt_el
       D = drutes_config%dimen
 
-      call getcoor(quadpnt, xyz(1:D))
 
       if (present(value)) then
         edge_id = nodes%edge(elements%data(el_id, node_order))
@@ -1243,6 +1271,12 @@ module freeze_fnc
           quadpnt%type_pnt = ndpt
           quadpnt%column = 2 ! otherwise column is random integer number
           quadpnt%order = elements%data(el_id,node_order)
+          ! elevation of the node: H - h_w at the node (consistent with getval_retotfr, incl. the 1D inclination)
+          quadpnt_el = quadpnt
+          quadpnt_el%preproc = .false.
+          elev = pde(wat)%getval(quadpnt_el)
+          quadpnt_el%preproc = .true.
+          elev = elev - pde(wat)%getval(quadpnt_el)
           if(time > 0_rkind) then
             layer = elements%material(el_id)
             call  all_fluxes(pde_loc, layer, quadpnt, flux_length = flux_length)
@@ -1254,8 +1288,8 @@ module freeze_fnc
           infilt = flux_length*time_step
           cumfilt = cumfilt + infilt
           bcval = pde_loc%bc(edge_id)%value-cumfilt
-          if(bcval <(0+ xyz(D))) then
-            bcval = 0+ xyz(D)
+          if(bcval <(elev)) then
+            bcval = elev
           end if
           value = bcval
         end if
@@ -1440,7 +1474,7 @@ module freeze_fnc
       real(kind=rkind)                :: thi, beta, temp_int, T_f
       T_f = T_fr(pde(wat), layer, quadpnt)
       theta_l = vangen_fr(pde(wat), layer, quadpnt)
-      temp_K = pde(heat_proc)%getval(quadpnt)
+      temp_K = temp_qp(quadpnt)
       if(temp_K < T_f) then
          temp_int = (T_f-temp_K)**0.33333333_rkind
       !  vf = beta_freeze*(Tfk-temp_K)**0.33333333_rkind
@@ -1448,11 +1482,11 @@ module freeze_fnc
         theta_tot = theta_l + thetai(pde(ice), layer, quadpnt)
         
         beta = beta_freeze
-        select case (freeze_par(layer)%material)
-          case ("Soil")
+        select case (freeze_par(layer)%mat_id)
+          case (mat_soil)
             temp_int = max(0.1, temp_int)
             beta = beta_freeze/temp_int
-          case ("Snow")
+          case (mat_snow)
             beta = beta_freeze
         end select
         thi = thetai(pde(ice), layer, quadpnt)
@@ -1503,7 +1537,7 @@ module freeze_fnc
       D = drutes_config%dimen
       ths = thetas(pde(wat), layer, quadpnt)
       thice = thetai(pde(wat), layer, quadpnt)
-      thl = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      thl = thetal(pde(wat), layer, quadpnt)
       if(air) then
         !thice*freeze_par(layer)%Li
         val = thl*freeze_par(layer)%Ll+(ths-thl)*freeze_par(layer)%La
@@ -1533,10 +1567,10 @@ module freeze_fnc
       real(kind=rkind) :: temp, vol_soil, th_air, ths
       ths = thetas(pde(wat), layer, quadpnt)
 
-      select case (freeze_par(layer)%material)
-        case ("Soil")
+      select case (freeze_par(layer)%mat_id)
+        case (mat_soil)
           val = (1-ths)*freeze_par(layer)%Cs*rho_soil
-        case ("Snow")
+        case (mat_snow)
           val = (1-ths)*freeze_par(layer)%Cs*rho_ice
       end select
 
@@ -1564,11 +1598,12 @@ module freeze_fnc
       D = drutes_config%dimen
       ths = thetas(pde(wat), layer, quadpnt)
       if (present(tensor)) then
+        tensor(1:D, 1:D) = 0.0_rkind
         do i= 1, D
-          select case (freeze_par(layer)%material)
-            case ("Soil")
+          select case (freeze_par(layer)%mat_id)
+            case (mat_soil)
               tensor(i,i) =  freeze_par(layer)%Ls * (1-ths(1))
-            case("Snow")
+            case(mat_snow)
               tensor(i,i) =  freeze_par(layer)%Ls * (1-ths(1))
           end select
         end do
@@ -1647,7 +1682,7 @@ module freeze_fnc
       D = drutes_config%dimen
       ths = thetas(pde(wat), layer, quadpnt)
       thice = thetai(pde(wat), layer, quadpnt)
-      thl = vangen_fr(pde(wat), layer, x=(/hl(pde(wat), layer, quadpnt)/))
+      thl = thetal(pde(wat), layer, quadpnt)
 
       thair = ths-thl
       if(air) then
@@ -1707,7 +1742,7 @@ module freeze_fnc
       ths = thetas(pde_loc, layer, quadpnt)
 
       if(air) then
-        val = ths*pde(heat_proc)%getval(quadpnt)+(1-ths)*pde(heat_solid)%getval(quadpnt)     
+        val = ths*temp_qp(quadpnt)+(1-ths)*temp_K(pde(heat_solid), quadpnt)     
       else
         thtot = vangen_fr(pde(wat), layer, quadpnt)
         thair = ths - thtot
@@ -1717,10 +1752,181 @@ module freeze_fnc
         else
           el_id = quadpnt%element
         end if
-        val = thtot*pde(heat_proc)%getval(quadpnt)+thsol*pde(heat_solid)%getval(quadpnt)+thair*T_air(el_id) 
+        val = thtot*temp_qp(quadpnt)+thsol*temp_K(pde(heat_solid), quadpnt)+thair*T_air(el_id) 
 
       end if
 
     end function T_m
+
+
+    !> water storage of the freeze model in the equivalent liquid water [-]: theta_l + rho_i/rho_l theta_i,
+    !! the quantity whose time derivative is approximated by capacityhh and capacityhT
+    function freeze_wat_storage(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure, quadpnt%column selects the time level
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: water storage [-]
+      real(kind=rkind) :: val
+      
+      val = thetal(pde(wat), layer, quadpnt) + thetai_wat_eq(pde(wat), layer, quadpnt)
+      
+    end function freeze_wat_storage
+    
+    
+    !> heat content of the freeze model [J.m^-3]: C_p (T - T_ref) - L_f rho_i theta_i, C_p is the volumetric heat
+    !! capacity of soil, liquid water, ice and air, the quantity whose time derivative is approximated by
+    !! capacityTT and capacityTh
+    function freeze_energy(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure, quadpnt%column selects the time level
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: heat content [J.m^-3]
+      real(kind=rkind) :: val
+      
+      real(kind=rkind) :: thice
+      
+      real(kind=rkind) :: theta
+      
+      real(kind=rkind) :: ths
+      
+      real(kind=rkind) :: th_air
+      
+      real(kind=rkind) :: c_p
+      
+      thice = thetai(pde(wat), layer, quadpnt)
+      
+      theta = thetal(pde(wat), layer, quadpnt)
+      
+      ths = thetas(pde(wat), layer, quadpnt)
+      
+      th_air = max(ths - thice - theta, 0.0_rkind)
+      
+      c_p = freeze_par(layer)%Cl*rho_wat(quadpnt)*theta + freeze_par(layer)%Ci*rho_ice*thice
+      
+      c_p = c_p + freeze_par(layer)%Ca*rho_air*th_air
+      
+      if (freeze_par(layer)%mat_id == mat_soil) then
+      
+        c_p = c_p + freeze_par(layer)%Cs*rho_soil*(1.0_rkind - ths)
+        
+      end if
+      
+      val = c_p*(temp_qp(quadpnt) - T_ref) - Lf*rho_ice*thice
+      
+    end function freeze_energy
+    
+    
+    !> source term of the water flow equation that turns the capacity form into the mixed form
+    !! (Celia et al., 1990): the assembled capacity term C_HH (H^{k+1} - H^n) + C_HT (T^{k+1} - T^n) becomes
+    !! S(H^k, T^k) - S(H^n, T^n) + C_HH (H^{k+1} - H^k) + C_HT (T^{k+1} - T^k), k is the Picard iteration,
+    !! n the previous time level; the storage change of a converged time step is exact (mass conservative)
+    !! and the Picard iteration does not oscillate on the steep capacities of the freezing interval
+    function zerord_mixed_wat(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use globals
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> pde object of the water flow equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return value: source [s^-1]
+      real(kind=rkind) :: val
+      
+      type(integpnt_str) :: qpnt_new
+      
+      type(integpnt_str) :: qpnt_old
+      
+      real(kind=rkind) :: dh
+      
+      real(kind=rkind) :: dtemp
+      
+      qpnt_new = quadpnt
+      
+      qpnt_new%column = 2
+      
+      qpnt_old = quadpnt
+      
+      qpnt_old%column = 1
+      
+      dh = pde(wat)%getval(qpnt_new) - pde(wat)%getval(qpnt_old)
+      
+      dtemp = temp_qp(qpnt_new) - temp_qp(qpnt_old)
+      
+      val = capacityhh(pde_loc, layer, qpnt_new)*dh + capacityhT(pde_loc, layer, qpnt_new)*dtemp
+      
+      val = val - (freeze_wat_storage(layer, qpnt_new) - freeze_wat_storage(layer, qpnt_old))
+      
+      val = val/time_step
+      
+    end function zerord_mixed_wat
+    
+    
+    !> source term of the heat equation that turns the capacity form into the mixed form, see
+    !! freeze_fnc::zerord_mixed_wat, with the heat content freeze_fnc::freeze_energy
+    function zerord_mixed_heat(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use globals
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return value: source [W.m^-3]
+      real(kind=rkind) :: val
+      
+      type(integpnt_str) :: qpnt_new
+      
+      type(integpnt_str) :: qpnt_old
+      
+      real(kind=rkind) :: dh
+      
+      real(kind=rkind) :: dtemp
+      
+      qpnt_new = quadpnt
+      
+      qpnt_new%column = 2
+      
+      qpnt_old = quadpnt
+      
+      qpnt_old%column = 1
+      
+      dh = pde(wat)%getval(qpnt_new) - pde(wat)%getval(qpnt_old)
+      
+      dtemp = temp_qp(qpnt_new) - temp_qp(qpnt_old)
+      
+      val = capacityTT(pde_loc, layer, qpnt_new)*dtemp + capacityTh(pde_loc, layer, qpnt_new)*dh
+      
+      val = val - (freeze_energy(layer, qpnt_new) - freeze_energy(layer, qpnt_old))
+      
+      val = val/time_step
+      
+    end function zerord_mixed_heat
+
 
 end module freeze_fnc
