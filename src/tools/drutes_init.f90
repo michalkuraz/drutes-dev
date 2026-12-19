@@ -168,6 +168,7 @@ module drutes_init
         pde(i)%pde_fnc(j)%dispersion => dummy_tensor
         pde(i)%pde_fnc(j)%convection => dummy_vector
         pde(i)%pde_fnc(j)%der_convect => dummy_vector
+        pde(i)%pde_fnc(j)%cons_convect => dummy_vector
         pde(i)%pde_fnc(j)%reaction => dummy_scalar
         pde(i)%pde_fnc(j)%zerord => dummy_scalar
         pde(i)%pde_fnc(j)%elasticity => dummy_scalar

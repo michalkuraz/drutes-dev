@@ -47,6 +47,7 @@ module dual_por
   public :: dual_weight
   public :: vg_kr, vg_theta, vg_cap
   public :: dual_kr_dom, dual_theta_dom, dual_cap_dom
+  public :: dual_storage_dom, dual_zerord_mixed
   public :: dual_tab_value
 
   private :: get_h
@@ -832,6 +833,104 @@ module dual_por
       end if
 
     end subroutine darcy_law_d
+
+
+    !> water storage of the domain per unit volume of the domain, S(h) = theta(h) + Ss*h*theta(h)/ths,
+    !! dS/dh equals the capacity of vg_cap up to a term of the order Ss*h*C/ths (Ss is small)
+    function dual_storage_dom(dom, layer, h) result(S)
+      use typy
+      use dual_globals
+
+      !> domain: "m" matrix, "f" fracture
+      character(len=1), intent(in) :: dom
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> pressure head [L]
+      real(kind=rkind), intent(in) :: h
+
+      real(kind=rkind) :: S
+
+      real(kind=rkind) :: theta, ths, Ss
+
+
+      theta = dual_theta_dom(dom, layer, h)
+
+      select case (dom)
+
+        case("m")
+
+          ths = vgmatrix(layer)%Ths
+
+          Ss = vgmatrix(layer)%Ss
+
+        case default
+
+          ths = vgfracture(layer)%Ths
+
+          Ss = vgfracture(layer)%Ss
+
+      end select
+
+      S = theta + Ss*h*theta/ths
+
+
+    end function dual_storage_dom
+
+
+    !> source term that turns the capacity form of the time derivative into the mixed form (Celia et al., 1990):
+    !! the assembled w C (H^{k+1} - H^n)/dt becomes w (S(h^k) - S(h^n))/dt + w C (H^{k+1} - H^k)/dt, k is the
+    !! Picard iteration, n the previous time level, w the domain weight; the storage change of a converged time
+    !! step equals the change of the water content (the capacity form loses water of the order of dt)
+    function dual_zerord_mixed(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use globals
+      use pde_objs
+      use dual_globals
+
+      !> pde structure of the matrix or the fracture equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return value: source [T^-1]
+      real(kind=rkind) :: val
+
+      type(integpnt_str) :: qpnt_new
+
+      type(integpnt_str) :: qpnt_old
+
+      real(kind=rkind) :: h_new, h_old, weight
+
+
+      qpnt_new = quadpnt
+
+      qpnt_new%column = 2
+
+      qpnt_new%preproc = .true.
+
+      qpnt_old = qpnt_new
+
+      qpnt_old%column = 1
+
+      h_new = pde_loc%getval(qpnt_new)
+
+      h_old = pde_loc%getval(qpnt_old)
+
+      weight = dual_weight(pde_loc%mfswitch, layer)
+
+      ! H^k - H^n = h^k - h^n (the same point)
+      val = dual_cap_dom(pde_loc%mfswitch, layer, h_new)*weight*(h_new - h_old)
+
+      val = val - weight*(dual_storage_dom(pde_loc%mfswitch, layer, h_new) - &
+                          dual_storage_dom(pde_loc%mfswitch, layer, h_old))
+
+      val = val/time_step
+
+
+    end function dual_zerord_mixed
 
 
 end module dual_por

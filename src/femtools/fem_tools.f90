@@ -266,6 +266,15 @@ module fem_tools
  
 
     do i=1, ubound(stiff_mat,1)
+
+      ! staged solution (femmat::solve_picard): the rows of the processes outside the current stage are
+      ! identities set in femmat::assemble_mat
+      if (allocated(pde_common%active)) then
+
+        if (.not. pde_common%active((i-1)/limits + 1)) CYCLE
+
+      end if
+
       ! fill bside
       if (bc(i) /= 1) then
       select case(bc(i))
@@ -305,6 +314,14 @@ module fem_tools
                     
           if (bc(i) /= 4 ) then 
             if (n_row(i) > 0 .and. m_col(m) > 0) then
+              ! staged solution: a column of a process outside the current stage is a known value, it goes to
+              ! the right-hand side (the row of that unknown is an identity with a zero right-hand side)
+              if (allocated(pde_common%active)) then
+                if (.not. pde_common%active((m-1)/limits + 1)) then
+                  bvect(m_col(i)) = bvect(m_col(i)) - stiff_mat(i,m)*pde_common%xvect(n_row(m),2)
+                  CYCLE
+                end if
+              end if
               call locmatrix%add(stiff_mat(i,m), n_row(i), m_col(m))
               if (drutes_config%it_method == 2 .or. drutes_config%it_method == 1) then
                 call fill_row(n_row(i))

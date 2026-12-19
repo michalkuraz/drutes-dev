@@ -95,6 +95,45 @@ module stiffmat
       real(kind=rkind), dimension(3,3) :: disp
       type(integpnt_str) :: quadpnt
       real(kind=rkind) :: capacity, react, tmp
+      !> dispersion tensor at the Gauss points, evaluated once per element and block (not per i,j pair)
+      real(kind=rkind), dimension(:,:,:), allocatable, save :: gdisp
+      !> convection vector at the Gauss points
+      real(kind=rkind), dimension(:,:), allocatable, save :: gconv
+      !> derivative of the convection at the Gauss points
+      real(kind=rkind), dimension(:,:), allocatable, save :: gdconv
+      !> conservative convection vector at the Gauss points
+      real(kind=rkind), dimension(:,:), allocatable, save :: gcconv
+      !> reaction coefficient at the Gauss points
+      real(kind=rkind), dimension(:), allocatable, save :: greact
+      !> number of Gauss points
+      integer(kind=ikind) :: ngp
+
+
+      ngp = ubound(gauss_points%weight,1)
+
+      if (allocated(greact)) then
+
+        if (ubound(greact,1) /= ngp) then
+
+          deallocate(gdisp)
+          deallocate(gconv)
+          deallocate(gdconv)
+          deallocate(gcconv)
+          deallocate(greact)
+
+        end if
+
+      end if
+
+      if (.not. allocated(greact)) then
+
+        allocate(gdisp(3,3,ngp))
+        allocate(gconv(3,ngp))
+        allocate(gdconv(3,ngp))
+        allocate(gcconv(3,ngp))
+        allocate(greact(ngp))
+
+      end if
 
       stiff_mat = 0
 
@@ -137,6 +176,19 @@ module stiffmat
       
       do iproc=1,ubound(pde,1)
 
+        ! staged solution: the rows of the processes outside the current stage are not needed
+        if (allocated(pde_common%active)) then
+
+          if (.not. pde_common%active(iproc)) then
+
+            stiff_mat(1+(iproc-1)*limits : iproc*limits, :) = 0
+
+            CYCLE
+
+          end if
+
+        end if
+
         !use Galerkin FEM
 
         if (pde(iproc)%diffusion) then
@@ -144,6 +196,27 @@ module stiffmat
           do jproc=1, ubound(pde,1)
 
             pde_block_column = jproc
+
+            ! the coefficients do not depend on the basis functions: evaluated once per Gauss point
+            do l=1, ngp
+
+              quadpnt%order = l
+
+              call pde(iproc)%pde_fnc(jproc)%dispersion(pde(iproc), layer(iproc, jproc), &
+                 quadpnt, tensor=gdisp(1:top,1:top,l))
+
+              call pde(iproc)%pde_fnc(jproc)%convection(pde(iproc), layer(iproc, jproc), quadpnt, &
+                vector_out=gconv(1:top,l))
+
+              call pde(iproc)%pde_fnc(jproc)%der_convect(pde(iproc), layer(iproc, jproc), quadpnt, &
+                 vector_out=gdconv(1:top,l))
+
+              call pde(iproc)%pde_fnc(jproc)%cons_convect(pde(iproc), layer(iproc, jproc), quadpnt, &
+                 vector_out=gcconv(1:top,l))
+
+              greact(l) = pde(iproc)%pde_fnc(jproc)%reaction(pde(iproc),layer(iproc, jproc), quadpnt)
+
+            end do
 
             do i=1, ubound(stiff_mat,1)/ ubound(pde,1)
 
@@ -160,37 +233,47 @@ module stiffmat
 
                 do l=1, ubound(gauss_points%weight,1)
 
-                  quadpnt%order = l
-                  call pde(iproc)%pde_fnc(jproc)%dispersion(pde(iproc), layer(iproc, jproc), &
-                     quadpnt, tensor=disp(1:top,1:top))
-                     
+                  ! explicit form of matmul(matmul(u,disp),v): no array temporaries
+                  do jjj=1, top
 
-                  w(:,1:top) =  matmul(u(:,1:top),disp(1:top,1:top))
-                  dsum = dsum - matmul(w(:,1:top) ,v(1:top,:))*gauss_points%weight(l)
+                    w(1,jjj) = 0
+
+                    do iii=1, top
+
+                      w(1,jjj) = w(1,jjj) + u(1,iii)*gdisp(iii,jjj,l)
+
+                    end do
+
+                  end do
+
+                  tmp = 0
+
+                  do jjj=1, top
+
+                    tmp = tmp + w(1,jjj)*v(jjj,1)
+
+                  end do
+
+                  dsum(1,1) = dsum(1,1) - tmp*gauss_points%weight(l)
                   
                   
                 end do
 
                 do l=1, ubound(gauss_points%weight,1)
 
-                  quadpnt%order = l
-                  call pde(iproc)%pde_fnc(jproc)%convection(pde(iproc), layer(iproc, jproc), quadpnt, &
-                    vector_out=conv(1:top))
-                  csum = csum - dot_product(u(1,1:top),conv(1:top))*base_fnc(i,l)*gauss_points%weight(l)
-                  call pde(iproc)%pde_fnc(jproc)%der_convect(pde(iproc), layer(iproc, jproc), quadpnt, 	&
-                     vector_out=conv(1:top))
+                  csum = csum - dot_product(u(1,1:top),gconv(1:top,l))*base_fnc(i,l)*gauss_points%weight(l)
                     w = base_fnc(i,l)*base_fnc(j,l)
-                  csum = csum - dot_product(w(1,1:top), conv(1:top))*gauss_points%weight(l)
+                  csum = csum - dot_product(w(1,1:top), gdconv(1:top,l))*gauss_points%weight(l)
+
+                  ! conservative convection -div(w u), integrated by parts: + int u w.grad(phi_i)
+                  csum = csum + dot_product(v(1:top,1), gcconv(1:top,l))*base_fnc(j,l)*gauss_points%weight(l)
 
                 end do
 
 
                 do l=1, ubound(gauss_points%weight,1)
 
-                  quadpnt%order = l
-                  !tmp = pde(iproc)%pde_fnc(jproc)%reaction(pde(iproc),layer(iproc, jproc), quadpnt)
-                  rsum = rsum + pde(iproc)%pde_fnc(jproc)%reaction(pde(iproc),layer(iproc, jproc), &
-                    quadpnt)*base_fnc(i,l)*base_fnc(j,l)*gauss_points%weight(l)
+                  rsum = rsum + greact(l)*base_fnc(i,l)*base_fnc(j,l)*gauss_points%weight(l)
                     
                 end do	      
 
@@ -274,6 +357,8 @@ module stiffmat
       real(kind=rkind), dimension(3) :: conv
       real(kind=rkind), dimension(3,1) :: v
       real(kind=rkind) :: capacity, react
+      !> source at the Gauss points, evaluated once per element
+      real(kind=rkind), dimension(64) :: gsrc
       
       bside = 0
       
@@ -300,7 +385,28 @@ module stiffmat
       
       do iproc = 1, ubound(pde,1)
 
+        ! staged solution: the rows of the processes outside the current stage are not needed
+        if (allocated(pde_common%active)) then
+
+          if (.not. pde_common%active(iproc)) then
+
+            bside(1+(iproc-1)*limits : iproc*limits) = 0
+
+            CYCLE
+
+          end if
+
+        end if
+
         if (pde(iproc)%diffusion) then
+
+          do l=1, ubound(gauss_points%weight,1)
+
+            quadpnt%order = l
+
+            gsrc(l) = pde(iproc)%pde_fnc(iproc)%zerord(pde(iproc), layer=elements%material(el_id), quadpnt=quadpnt)
+
+          end do
 
           do i=1, ubound(stiff_mat,1)/ ubound(pde,1)
 
@@ -308,9 +414,8 @@ module stiffmat
             
             do l=1, ubound(gauss_points%weight,1)
 
-              quadpnt%order = l	  
               ! load int_el f*phi_i: weight the source by the basis function of node i
-              suma = suma - pde(iproc)%pde_fnc(iproc)%zerord(pde(iproc), layer=elements%material(el_id), quadpnt=quadpnt)* &
+              suma = suma - gsrc(l)* &
               base_fnc(i,l)*gauss_points%weight(l)
 
             end do

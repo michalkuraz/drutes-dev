@@ -55,6 +55,10 @@ logical :: printedk
   !> terminal ID, the print_level sets its value
   integer, public :: terminal = 6
   logical, public :: terminal_assigned = .false.
+
+  !> .true. if the water flow is solved with the coupled water, vapor and heat model with evaporation (REevap),
+  !! either alone (problem type REevap) or as the flow model of the solute transport (ADE with REevap)
+  logical, public :: with_evaporation = .false.
   !> array of the gauss quadrature formula roots
   real(kind=rkind), dimension(:,:), allocatable, public :: gauss_integ
 

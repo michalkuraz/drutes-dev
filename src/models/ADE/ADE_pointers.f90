@@ -25,7 +25,7 @@ module ADE_pointers
   public :: ADEkinsorb
   
   public :: ADE_processes
-  integer(kind=ikind), private :: adepos
+  private :: ade_nonlinear
   
   contains
   
@@ -33,14 +33,18 @@ module ADE_pointers
       use typy
       use readtools
       use ADE_globals
+      use ADE_solprops
       use core_tools
       use globals
       
       integer(kind=ikind), intent(out) :: processes
       integer :: adeconf, ierr
       real(kind=rkind), dimension(:), allocatable :: tmp_array
-      integer(kind=ikind) :: i, D
+      integer(kind=ikind) :: i, D, itmp
       character(len=4096) :: msg
+      character(len=6) :: flowch
+      character(len=256) :: line
+      real(kind=rkind), dimension(2) :: dens
       
       D = drutes_config%dimen
       
@@ -51,7 +55,31 @@ module ADE_pointers
         ERROR STOP
       end if
 
-      call fileread(use_richards, adeconf)
+      ! coupling with the water flow: n (convection in this file), y or RE (Richards equation), REevap (Richards
+      ! equation with vapor, heat transport and evaporation, Noborio et al. (1996) solute effects)
+      call fileread(flowch, adeconf, options=(/"n     ", "y     ", "RE    ", "REevap"/), &
+           errmsg="ADE.conf: coupling with the water flow, allowed values n, y (= RE), RE, REevap")
+
+      select case(cut(flowch))
+
+        case("n")
+
+          ade_flow = "none"
+
+        case("y", "RE")
+
+          ade_flow = "RE"
+
+        case("REevap")
+
+          ade_flow = "REevap"
+
+          ! the readers of the Richards and heat equations take the atmospheric data from drutes.conf/evaporation/
+          with_evaporation = .true.
+
+      end select
+
+      use_richards = (ade_flow /= "none")
       
       allocate(adepar(maxval(elements%material)))
       
@@ -79,11 +107,59 @@ module ADE_pointers
         call fileread(no_solids, adeconf, ranges=(/1_ikind, huge(1_ikind)/))
       else
         no_solids = 0
+
+        ! the line with the number of solids may stay in the file also without sorption: skip it
+        call comment(adeconf)
+
+        read(unit=adeconf, fmt="(a)", iostat=ierr) line
+
+        if (ierr == 0) then
+
+          read(unit=line, fmt=*, iostat=ierr) itmp
+
+          if (ierr /= 0) backspace(adeconf)
+
+        end if
+
       end if
-      
+
+      ! density dependent flow (optional line, default n): rho = rho_0 (1 + eta c), Boussinesq approximation
+      call fileread(density_on, adeconf, noexit=.true., defaultval=.false.)
+
+      if (density_on) then
+
+        if (.not. use_richards) then
+
+          call file_error(adeconf, "ADE.conf: the density dependent flow needs the coupling with the water flow (RE or REevap)")
+
+        end if
+
+        call fileread(dens, adeconf, checklen=.true., &
+             errmsg="ADE.conf: density dependent flow, define eta [1/concentration unit] and c_sea, the concentration &
+             &of the saline water at the hydrostatic saline boundary of the Richards equation (type 11)")
+
+        dens_eta = dens(1)
+
+        dens_csea = dens(2)
+
+      end if
+
+      close(adeconf)
+
       processes =  no_solids + 1
-      
-      if (use_richards) processes = processes + 1
+
+      select case(ade_flow)
+
+        case("RE")
+
+          processes = processes + 1
+
+        case("REevap")
+
+          ! water and heat
+          processes = processes + 2
+
+      end select
       
       
     end subroutine ADE_processes
@@ -100,15 +176,33 @@ module ADE_pointers
       use ADE_globals
       use RE_pointers
       use re_constitutive
+      use ADE_solprops
+      use ADE_coupling
+      use evappointers
+      use evapglob
+      use evap_RE_constitutive
+      use evap_heat_constitutive
+      use dummy_procs, only: dummy_vector
       
       integer(kind=ikind) :: i
       real(kind=rkind) :: r
       
-      if (use_richards) then
-        adepos = 2
-      else
-        adepos = 1
-      end if
+      select case(ade_flow)
+
+        case("RE")
+
+          adepos = 2
+
+        case("REevap")
+
+          adepos = 3
+
+        case default
+
+          adepos = 1
+
+      end select
+
       
       
       call ADE_read(pde(adepos))
@@ -137,6 +231,10 @@ module ADE_pointers
             pde(adepos)%bc(i)%value_fnc => ADE_dirichlet
           case(2)
             pde(adepos)%bc(i)%value_fnc => ADE_neumann
+          case(ade_solflux_code, ade_cin_code)
+            ! prescribed solute flux (Robin/Cauchy), integrated over the boundary facets
+            pde(adepos)%bc(i)%value_fnc => ADE_robin
+            pde(adepos)%bc(i)%robin = .true.
         end select
       end do    
 	
@@ -145,15 +243,182 @@ module ADE_pointers
       pde(adepos)%initcond => ADE_icond
 
       
-      if (use_richards) call REstdH(pde(1))
+      select case(ade_flow)
+
+        case("RE")
+
+          call REstdH(pde(1))
+
+        case("REevap")
+
+          ! water (process 1) and heat (process 2) with evaporation, the solute in the liquid is process 3
+          call REevap_linker()
+
+      end select
+
+      if (use_richards) then
+
+        solute_ord = adepos
+
+      end if
+
+      if (ade_flow == "REevap") then
+
+        ! Noborio et al. (1996): osmotic and surface tension liquid flux, water activity in the vapor density,
+        ! viscosity and heat capacity of the solution
+        noborio_on = .true.
+
+        sp_heat_ord = heat_ord
+
+        call noborio_read()
+
+        pde(re_ord)%pde_fnc(adepos)%dispersion => REdiffhc
+
+        pde(re_ord)%pde_fnc(adepos)%elasticity => REcapacityhc
+
+        pde(heat_ord)%pde_fnc(adepos)%dispersion => heatdiffTc
+
+        pde(heat_ord)%pde_fnc(adepos)%elasticity => heatcap_Tc
+
+        ! the solute moves with the liquid water only
+        ade_liqflux => darcy4liq
+
+        ! conservative form: the liquid water evaporating inside the soil leaves the solute behind
+        ade_conservative = .true.
+
+        pde(adepos)%pde_fnc(adepos)%convection => dummy_vector
+
+        pde(adepos)%pde_fnc(adepos)%cons_convect => ADE_convection
+
+        pde(adepos)%pde_fnc(re_ord)%elasticity => ADE_cons_cap_ch
+
+        pde(adepos)%pde_fnc(adepos)%zerord => ADE_cons_zerord
+
+        pde(adepos)%pde_fnc(adepos)%elasticity => ADE_tder_cons
+
+      end if
+
+      if (density_on) then
+
+        ! buoyancy -div(w c), w = -eta K e_z, in the Richards equation
+        pde(1)%pde_fnc(adepos)%cons_convect => REbuoyancy
+
+        ! REevap: the buoyancy is a part of the liquid flux (evap_RE_constitutive::darcy4liq)
+        if (ade_flow == "RE") pde(1)%flux => ADE_RE_densflux
+
+      end if
+
+      do i=lbound(pde(1)%bc,1), ubound(pde(1)%bc,1)
+
+        if (pde(1)%bc(i)%code == re_saline_code) then
+
+          if (.not. density_on) then
+
+            print *, "ERROR: the hydrostatic saline boundary of the Richards equation (type 11) needs the density &
+                     &dependent flow, see drutes.conf/ADE/ADE.conf"
+
+            ERROR STOP
+
+          end if
+
+          pde(1)%bc(i)%value_fnc => re_saline_bc
+
+        end if
+
+      end do
 
 
       if (use_sorption) then 
         call ADEkinsorb(adepos,no_solids+adepos)
       end if 
+
+
+      if (ade_flow == "REevap" .or. density_on) then
+
+        ! two way coupling (Noborio et al. (1996) solute effects or the density dependent flow): the water flow,
+        ! heat and solute transport are solved together (monolithic Picard iteration)
+        pde_common%nonlinear = .true.
+
+      else if (use_richards) then
+
+        ! one way coupling: the Richards equation is solved first (stage 1), then the transport on the
+        ! converged flow field (stage 2, solute in liquid and the kinetic sorption processes)
+        allocate(pde_common%stage(ubound(pde,1)))
+
+        pde_common%stage = 2
+
+        pde_common%stage(1) = 1
+
+        allocate(pde_common%stage_nonlinear(2))
+
+        pde_common%stage_nonlinear(1) = .true.
+
+        pde_common%stage_nonlinear(2) = ade_nonlinear()
+
+      else
+
+        pde_common%nonlinear = ade_nonlinear()
+
+      end if
       
     
     end subroutine ADE
+
+
+    !> .true. if the transport equations are nonlinear in the concentrations (for a given flow field):
+    !! nonlinear sorption isotherms or reactions of order other than 0 and 1
+    function ade_nonlinear() result(nonlin)
+      use typy
+      use ADE_globals
+
+      logical :: nonlin
+
+      integer(kind=ikind) :: i, j, k
+
+
+      nonlin = .false.
+
+      do i=1, ubound(adepar,1)
+
+        do k=1, ubound(adepar(i)%orders,1)
+
+          if (abs(adepar(i)%orders(k)) > 100*epsilon(1.0_rkind) .and. &
+              abs(adepar(i)%orders(k) - 1.0_rkind) > 100*epsilon(1.0_rkind)) then
+
+            nonlin = .true.
+
+          end if
+
+        end do
+
+      end do
+
+      if (use_sorption .and. allocated(sorption)) then
+
+        do i=1, ubound(sorption,1)
+
+          do j=1, ubound(sorption,2)
+
+            select case(sorption(i,j)%name)
+
+              case("langmu")
+
+                nonlin = .true.
+
+              case("freund")
+
+                if (abs(sorption(i,j)%third - 1.0_rkind) > 10*epsilon(1.0_rkind)) nonlin = .true.
+
+            end select
+
+          end do
+
+        end do
+
+      end if
+
+
+    end function ade_nonlinear
     
     subroutine ADEkinsorb(lb, tb)
       use typy
@@ -189,6 +454,10 @@ module ADE_pointers
         end do 
       
         pde(i)%initcond => ADEcs_icond
+
+        ! the sorbed concentration has no configuration file of its own: Picard tolerance of the liquid phase
+        pde(i)%picard_tol = pde(lb)%picard_tol
+
       end do
 
     

@@ -47,6 +47,10 @@ module pde_objs
     procedure(vector_fnc), nopass, pointer           :: hidden_convect
     !> derivative of the convection function, because \f[ \nabla .(a u) = (\nabla . a) u + a (\nabla . u) \f]
     procedure(vector_fnc), nopass, pointer           :: der_convect
+    !> conservative convection, the term \f[ -\nabla \cdot (\vec{w} u) \f] on the right-hand side, integrated by parts,
+    !! the natural boundary condition of a process with this term is then the total flux (diffusive + convective),
+    !! vector_out returns \f[ \vec{w} \f]
+    procedure(vector_fnc), nopass, pointer           :: cons_convect
     !> reaction
     procedure(scalar_fnc), nopass, pointer           :: reaction
     !> zero order reaction
@@ -79,6 +83,17 @@ module pde_objs
     !> .false. for a problem linear in the unknowns: the time step is accepted after the first iteration
     !! (femmat::solve_picard), set by the model linker; a coupled problem is nonlinear
     logical :: nonlinear = .true.
+    !> solution in stages for a one way coupling (femmat::solve_picard): stage(proc) is the number of the stage
+    !! in which the process proc is solved, the stages are solved one after another within each time step and
+    !! the processes of the other stages keep their current values (e.g. stage 1 = Richards equation, stage 2 =
+    !! transport on the converged flow field); not allocated = all processes are solved together (default),
+    !! set by the model linker
+    integer(kind=ikind), dimension(:), allocatable   :: stage
+    !> .false. for a stage linear in its unknowns: the stage is accepted after its first iteration
+    logical, dimension(:), allocatable               :: stage_nonlinear
+    !> .true. for the processes solved in the current stage, the equations of the other processes are replaced
+    !! by identities u = current value; allocated only while a staged time step is being solved
+    logical, dimension(:), allocatable               :: active
     procedure(timeint_fnc), nopass, pointer          :: time_integ
     integer :: timeint_method
     integer(kind=ikind)                              :: processes

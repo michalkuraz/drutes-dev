@@ -19,6 +19,7 @@
 
 module ade_globals
   use typy
+  use pde_objs, only: vector_fnc
   
   !> parameters of sorption model
   type, public :: sorption_str
@@ -70,7 +71,30 @@ module ade_globals
   integer(kind=ikind), public :: isotherm
   
   logical, public :: use_richards
+
+  !> process number of the solute in the liquid phase: 1 for a prescribed convection, 2 when coupled with the
+  !! Richards equation (process 1); the kinetic sorption processes follow, adepos+1, ..., adepos+no_solids
+  integer(kind=ikind), public :: adepos = 1
+
+  !> boundary type: prescribed total solute inflow J [M L^-2 T^-1] (Robin/Cauchy condition on the total flux
+  !! q c - theta D grad c, see ADE_fnc::ADE_robin)
+  integer(kind=ikind), parameter, public :: ade_solflux_code = 21
+
+  !> boundary type: concentration c_in of the inflowing water, total solute inflow q_in c_in (Robin/Cauchy
+  !! condition, see ADE_fnc::ADE_robin)
+  integer(kind=ikind), parameter, public :: ade_cin_code = 22
   
+  !> water flow model coupled with the transport: "none" (convection in ADE.conf), "RE" (Richards equation),
+  !! "REevap" (Richards equation with vapor, heat transport and evaporation, Noborio et al. (1996) solute effects)
+  character(len=6), public :: ade_flow = "none"
+  !> .true. for the conservative form of the transport equation (coupled with REevap): d(theta c)/dt + div(q c) =
+  !! div(theta D grad c), the natural boundary condition is then the total solute flux
+  logical, public :: ade_conservative = .false.
+  !> liquid water flux transporting the solute if it differs from the flux of process 1 (REevap: liquid without vapor)
+  procedure(vector_fnc), pointer, public :: ade_liqflux => null()
+  !> boundary type of the Richards equation: hydrostatic saline water, H = z_sea + eta c_sea (z_sea - z), the
+  !! value in the boundary file is z_sea (density dependent flow)
+  integer(kind=ikind), parameter, public :: re_saline_code = 11
   integer(kind=ikind) :: no_solids
   
   logical, public :: kinsorb

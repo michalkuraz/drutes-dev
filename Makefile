@@ -105,7 +105,7 @@ FEMTOOLS_obj := $(OBJDIR)/feminittools.o $(OBJDIR)/capmat.o $(OBJDIR)/stiffmat.o
 DECOMPO_obj :=  $(OBJDIR)/decomp_tools.o $(OBJDIR)/schwarz_dd.o  $(OBJDIR)/decomp_vars.o $(OBJDIR)/decomposer.o $(OBJDIR)/schwarz_dd2subcyc.o
 PMAoo_obj := $(OBJDIR)/fullmatrix.o $(OBJDIR)/mtx.o $(OBJDIR)/mtx_int.o $(OBJDIR)/mtxiotools.o $(OBJDIR)/pmatools.o $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/csrmatrix.o $(OBJDIR)/sparsematrix_int.o $(OBJDIR)/matmod.o $(OBJDIR)/reorder.o
 BOUSSINESQ_obj := $(OBJDIR)/boussglob.o $(OBJDIR)/boussread.o $(OBJDIR)/boussfnc.o $(OBJDIR)/bousspointers.o
-ADE_obj := $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_reader.o $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_pointers.o
+ADE_obj := $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_reader.o $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_pointers.o $(OBJDIR)/ADE_solprops.o $(OBJDIR)/ADE_coupling.o
 REDUAL_obj := $(OBJDIR)/Re_dual_totH.o $(OBJDIR)/Re_dual_globals.o $(OBJDIR)/Re_dual_pointers.o $(OBJDIR)/Re_dual_reader.o $(OBJDIR)/Re_dual_tab.o $(OBJDIR)/Re_dual_coupling.o $(OBJDIR)/Re_dual_bc.o
 HEAT_obj := $(OBJDIR)/heat_fnc.o $(OBJDIR)/heat_pointers.o $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_reader.o
 KINWAVE_obj := $(OBJDIR)/kinreader.o $(OBJDIR)/kinglobs.o $(OBJDIR)/kinfnc.o $(OBJDIR)/kinpointer.o
@@ -328,8 +328,13 @@ $(OBJDIR)/ADE_fnc.o: $(CORE_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/re_globals.o 
 $(OBJDIR)/ADE_reader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o src/models/ADE/ADE_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_reader.f90 -o $@
 
-$(OBJDIR)/ADE_pointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) $(OBJDIR)/ADE_fnc.o src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ADE_pointers.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_solprops.o $(OBJDIR)/ADE_coupling.o $(REevap_obj) src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_pointers.f90 -o $@
+$(OBJDIR)/ADE_solprops.o: $(CORE_obj) $(TOOLS_obj) $(RE_obj) src/models/ADE/ADE_solprops.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/models/ADE/ADE_solprops.f90 -o $@
+
+$(OBJDIR)/ADE_coupling.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/ADE_solprops.o $(OBJDIR)/evap_RE_constitutive.o $(OBJDIR)/ADE_fnc.o src/models/ADE/ADE_coupling.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/models/ADE/ADE_coupling.f90 -o $@
 #------end ADE_obj---------------------------------
 
 
@@ -424,10 +429,10 @@ $(OBJDIR)/evapglob.o: $(CORE_obj) src/models/REevap/evapglob.f90 | $(BUILD) $(OB
 $(OBJDIR)/evapreader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/evapglob.o src/models/REevap/evapreader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/REevap/evapreader.f90 -o $@
 
-$(OBJDIR)/evap_RE_constitutive.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/evapglob.o src/models/REevap/evap_RE_constitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/evap_RE_constitutive.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/evapglob.o $(OBJDIR)/ADE_solprops.o src/models/REevap/evap_RE_constitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/REevap/evap_RE_constitutive.f90 -o $@
 
-$(OBJDIR)/evap_heat_constitutive.o: $(CORE_obj) $(HEAT_obj) $(OBJDIR)/evap_RE_constitutive.o src/models/REevap/evap_heat_constitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/evap_heat_constitutive.o: $(CORE_obj) $(HEAT_obj) $(OBJDIR)/evap_RE_constitutive.o $(OBJDIR)/ADE_solprops.o src/models/REevap/evap_heat_constitutive.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/REevap/evap_heat_constitutive.f90 -o $@
 
 $(OBJDIR)/evappointers.o: $(CORE_obj) $(HEAT_obj) $(OBJDIR)/evapbc4heat.o $(OBJDIR)/evapreader.o $(OBJDIR)/evapglob.o $(OBJDIR)/evap_RE_constitutive.o $(OBJDIR)/evap_heat_constitutive.o src/models/REevap/evappointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)

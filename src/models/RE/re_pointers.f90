@@ -136,7 +136,7 @@ module RE_pointers
             print *, "seepage face is not created yet for pressure head RE"
             ERROR STOP
           case(5)
-            if (cut(drutes_config%name) == "REevap") then
+            if (with_evaporation) then
               CONTINUE
               ! to be linked in evappointers
             else
@@ -184,7 +184,7 @@ module RE_pointers
           case(4)
             pde_loc%bc(i)%value_fnc => retot_seepage	
           case(5)
-            if (cut(drutes_config%name) == "REevap") then
+            if (with_evaporation) then
               CONTINUE
               ! to be linked in evappointers
             else
@@ -197,6 +197,15 @@ module RE_pointers
               ! Linked in freeze_pointers
           case(10)
             pde_loc%bc(i)%value_fnc => retot_atmosphericv2
+          case(11)
+            if (cut(drutes_config%name) == "ADE") then
+              CONTINUE
+              ! hydrostatic saline boundary of the density dependent flow, linked in ADE_pointers
+            else
+              print *, "the hydrostatic saline boundary (type 11) needs the density dependent flow, set the problem &
+                       &type to ADE"
+              ERROR stop
+            end if
           case default
           print *, "ERROR! You have specified an unsupported boundary type definition for the Richards equation"
           print *, "the incorrect boundary code specified is:", pde_loc%bc(i)%code

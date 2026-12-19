@@ -155,6 +155,7 @@ module manage_pointers
            
         case("REevap")
         
+            with_evaporation = .true.
             call REevap_proc(pde_common%processes)
             call pde_constructor(pde_common%processes)
             write(unit=drutes_config%fullname, fmt=*) "coupled heat and Richards equation with evaporation"

@@ -58,6 +58,9 @@ module Re_dual_pointers
       pde(1)%pde_fnc(1)%dispersion => dual_mualem
       
       pde(1)%pde_fnc(1)%elasticity => dual_ret_cap
+
+      ! mixed form of the time derivative (mass conservative)
+      pde(1)%pde_fnc(1)%zerord => dual_zerord_mixed
       
       pde(1)%mass(1)%val => vangen_d
       
@@ -120,6 +123,9 @@ module Re_dual_pointers
       pde(2)%pde_fnc(2)%dispersion => dual_mualem
       
       pde(2)%pde_fnc(2)%elasticity => dual_ret_cap
+
+      ! mixed form of the time derivative (mass conservative)
+      pde(2)%pde_fnc(2)%zerord => dual_zerord_mixed
       
       pde(2)%mass(1)%val => vangen_d
       

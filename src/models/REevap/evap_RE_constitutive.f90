@@ -14,7 +14,9 @@
 
 
 module evap_RE_constitutive
+  use ADE_solprops
   public :: REdiffhh, REdiffhT, REcapacityhh, REcapacityhT, darcy4liq, darcy4vap, totalflux, cond_vapour4h
+  public :: REdiffhc, REcapacityhc, cond_vc, REbuoyancy
   private ::  drelhumiddh, drelhumiddT, drhosv_dT, invdrhol_dT, vapour_diff, cond_ht
               
   
@@ -65,7 +67,8 @@ module evap_RE_constitutive
       if (present(tensor)) then
         call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
         call cond_vapour4h(layer, quadpnt, Kvh(1:D, 1:D))
-        tensor(1:D, 1:D) = Klh(1:D, 1:D) + Kvh(1:D, 1:D)
+        ! solution viscosity, Noborio et al. (1996) eq. [2] (factor 1 without the solute)
+        tensor(1:D, 1:D) = nob_kfactor(quadpnt)*Klh(1:D, 1:D) + Kvh(1:D, 1:D)
       end if
       
     end subroutine REdiffhh
@@ -262,7 +265,17 @@ module evap_RE_constitutive
       
       call mualem(pde(re_ord), layer, quadpnt, tensor=Klht)
       
-      Klht = Klht * h * 5 * 1.0_rkind/71.89 * dgamma 
+      if (noborio_on) then
+      
+        ! surface tension (gain factor 5), the osmotic term sigma d h_o/dT and the viscosity of the solution,
+        ! Noborio et al. (1996) eqs. [2] and [3]
+        Klht = nob_kfactor(quadpnt) * Klht * (h * 5 * 1.0_rkind/71.89 * dgamma + nob_klt_osm(layer, quadpnt))
+        
+      else
+      
+        Klht = Klht * h * 5 * 1.0_rkind/71.89 * dgamma 
+        
+      end if
 
     end subroutine cond_ht
     
@@ -511,6 +524,8 @@ module evap_RE_constitutive
         val = exp(h*MolWat*gravity/(R_gas*T))
       end if
       
+      ! relative humidity in equilibrium with the soil solution h_m h_pi, Noborio et al. (1996) eq. [9]
+      val = val*nob_aw(quadpnt)
       
     end function relhumid
     
@@ -764,7 +779,7 @@ module evap_RE_constitutive
       !> resul of the modified flux of liquid water
       real(kind=rkind), dimension(3)  :: vct
       !> Temperature gradient
-      real(kind=rkind), dimension(:), allocatable, save :: gradT, gradH
+      real(kind=rkind), dimension(:), allocatable, save :: gradT, gradH, gradc
       type(integpnt_str) :: quadpnt
       
       if (.not. present(quadpntin)) then
@@ -797,9 +812,31 @@ module evap_RE_constitutive
       
       call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
       
+      Klh(1:D, 1:D) = nob_kfactor(quadpnt)*Klh(1:D, 1:D)
+      
       call cond_ht(layer, quadpnt, KlT(1:D,1:D)) 
       
       vct(1:D) = matmul(-Klh(1:D, 1:D), gradH) + matmul(-KlT(1:D,1:D), gradT(1:D))
+      
+      if (solute_ord > 0) then
+      
+        call pde(solute_ord)%getgrad(quadpntin, gradc)
+        
+        ! osmotic and surface tension flux -K_cl grad c, Noborio et al. (1996) eq. [6]
+        if (noborio_on) then
+        
+          vct(1:D) = vct(1:D) - nob_klc_factor(layer, quadpnt)*matmul(Klh(1:D, 1:D), gradc(1:D))
+          
+        end if
+        
+        ! buoyancy of the saline water -K eta c e_z (Boussinesq approximation)
+        if (density_on) then
+        
+          vct(1:D) = vct(1:D) - dens_eta*sp_conc(quadpnt)*Klh(1:D, D)*vert_cos(layer)
+          
+        end if
+        
+      end if
        
       
       if (present(flux_length)) then      
@@ -849,6 +886,7 @@ module evap_RE_constitutive
       
       !result of the vapor flux vector
       real(kind=rkind), dimension(3) :: vct
+      real(kind=rkind), dimension(:), allocatable, save :: gradc
       type(integpnt_str) :: quadpnt
 
 
@@ -882,6 +920,15 @@ module evap_RE_constitutive
       
       
       vct(1:D) =  matmul(-Kvh(1:D,1:D), gradh(1:D)) + matmul(-KvT(1:D,1:D), gradT(1:D))
+      
+      ! vapor flux driven by the concentration gradient -K_cv grad c, Noborio et al. (1996) eq. [13]
+      if (noborio_on) then
+      
+        call pde(solute_ord)%getgrad(quadpntin, gradc)
+        
+        vct(1:D) = vct(1:D) - cond_vc(layer, quadpnt)*gradc(1:D)
+        
+      end if
       
       
        if (present(flux_length)) then
@@ -937,6 +984,195 @@ module evap_RE_constitutive
     
     
     
+
+
+
+    !> conductivity for the vapor flux driven by the concentration gradient [m^2.s^-1 / ADE unit],
+    !! Noborio et al. (1996) eq. [13] divided by the liquid density: the vapor flux in the liquid water equivalent
+    !! is \f[ \vec{q}_{vc} = - D_v \frac{\rho_{sv}}{\rho_l} h_m \frac{\partial h_\pi}{\partial c} \nabla c \f]
+    function cond_vc(layer, quadpntin) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use evapglob
+
+      !> material (layer) id
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpntin
+      !> K_cv / rho_l
+      real(kind=rkind) :: val
+
+      type(integpnt_str) :: quadpnt
+
+
+      if (.not. noborio_on) then
+
+        val = 0.0_rkind
+
+        RETURN
+
+      end if
+
+      quadpnt = quadpntin
+
+      quadpnt%preproc = .true.
+
+      ! relhumid = h_m h_pi
+      val = vapour_diff(layer, quadpnt)/dens_liquid(quadpnt)*dens_satvap(quadpnt)*relhumid(quadpnt)/ &
+            nob_aw(quadpnt)*nob_daw_dc(quadpnt)
+
+    end function cond_vc
+
+
+    !> Richards equation (REevap) row, solute column: liquid and vapor fluxes driven by the concentration gradient,
+    !! \f[ \mathbf{K} \left( h \frac{1}{\gamma^\circ} \frac{\partial \gamma}{\partial c} + \sigma \frac{\partial h_o}{\partial c} \right) + K_{cv} \f],
+    !! Noborio et al. (1996) eqs. [6] and [13]
+    subroutine REdiffhc(pde_loc, layer, quadpntin, x, tensor, scalar)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use evapglob
+
+      class(pde_str), intent(in) :: pde_loc
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpntin
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> second order tensor of the coefficient
+      real(kind=rkind), dimension(:,:), intent(out), optional :: tensor
+      !> relative scalar value of the nonlinear function
+      real(kind=rkind), intent(out), optional                 :: scalar
+
+      type(integpnt_str) :: quadpnt
+      integer(kind=ikind) :: D, i
+      real(kind=rkind), dimension(3,3) :: Klh
+      real(kind=rkind) :: kvc
+
+
+      quadpnt = quadpntin
+
+      quadpnt%preproc = .true.
+
+      D = drutes_config%dimen
+
+      call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
+
+      Klh(1:D, 1:D) = nob_kfactor(quadpnt)*nob_klc_factor(layer, quadpnt)*Klh(1:D, 1:D)
+
+      kvc = cond_vc(layer, quadpnt)
+
+      do i=1, D
+
+        Klh(i,i) = Klh(i,i) + kvc
+
+      end do
+
+      if (present(tensor)) then
+
+        tensor(1:D, 1:D) = Klh(1:D, 1:D)
+
+      end if
+
+      if (present(scalar)) then
+
+        scalar = Klh(1,1)
+
+      end if
+
+    end subroutine REdiffhc
+
+
+    !> Richards equation (REevap) row, solute column: change of the vapor content with the concentration,
+    !! \f[ \frac{\partial \theta_v}{\partial c} = (\theta_s - \theta) \frac{\rho_{sv}}{\rho_l} h_m \frac{\partial h_\pi}{\partial c} \f]
+    function REcapacityhc(pde_loc, layer, quadpntin, x) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use re_globals
+      use evapglob
+
+      class(pde_str), intent(in) :: pde_loc
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpntin
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> d theta_v / dc
+      real(kind=rkind)                :: val
+
+      type(integpnt_str) :: quadpnt
+
+
+      quadpnt = quadpntin
+
+      quadpnt%preproc = .true.
+
+      val = (vgset(layer)%ths - vangen(pde(re_ord), layer, quadpnt))*dens_satvap(quadpnt)/dens_liquid(quadpnt)* &
+            relhumid(quadpnt)/nob_aw(quadpnt)*nob_daw_dc(quadpnt)
+
+    end function REcapacityhc
+
+
+    !> Richards equation row, solute column: buoyancy of the saline water (Boussinesq approximation), the flux
+    !! \f[ \vec{q}_b = - \eta c \mathbf{K} \vec{e}_z \f] enters the equation as the conservative convection
+    !! \f[ -\nabla \cdot (\vec{w} c) \f] with \f[ \vec{w} = - \eta \mathbf{K} \vec{e}_z \f]. Used for both
+    !! REstdH and REevap (the viscosity factor is 1 without REevap).
+    subroutine REbuoyancy(pde_loc, layer, quadpnt, x, vector_in, vector_out, scalar)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use evapglob
+
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> input vector
+      real(kind=rkind), dimension(:), intent(in), optional  :: vector_in
+      !> output vector w
+      real(kind=rkind), dimension(:), intent(out), optional :: vector_out
+      !> length of w
+      real(kind=rkind), intent(out), optional :: scalar
+
+      type(integpnt_str) :: quadpnt_loc
+      integer(kind=ikind) :: D
+      real(kind=rkind), dimension(3,3) :: K
+      real(kind=rkind), dimension(3) :: w
+
+
+      D = drutes_config%dimen
+
+      quadpnt_loc = quadpnt
+
+      quadpnt_loc%preproc = .true.
+
+      call mualem(pde(re_ord), layer, quadpnt_loc, tensor=K(1:D, 1:D))
+
+      w(1:D) = -dens_eta*nob_kfactor(quadpnt_loc)*K(1:D, D)*vert_cos(layer)
+
+      if (present(vector_out)) then
+
+        vector_out(1:D) = w(1:D)
+
+      end if
+
+      if (present(scalar)) then
+
+        scalar = norm2(w(1:D))
+
+      end if
+
+    end subroutine REbuoyancy
 
 
 end module evap_RE_constitutive

@@ -272,7 +272,7 @@ module ADE_reader
       end if
       
       do i=lb+1, tb
-        write(number, fmt=*) i-1
+        write(number, fmt=*) i-lb
         write(pde(i)%problem_name(1), fmt=*) "ADER_in_solid_", cut(number)
         pde(i)%problem_name(1) = cut(pde(i)%problem_name(1))
         write(pde(i)%problem_name(2), fmt=*)  "Advection-dispersion-reaction equation (solute concentration adsorbed in &

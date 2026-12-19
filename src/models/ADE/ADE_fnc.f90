@@ -35,6 +35,7 @@ module ADE_fnc
   public :: ADE_cscl_react, ADE_cscs_react
   public :: ADEcs_icond, ADEcs_mass
   public :: ADE_dirichlet, ADE_neumann, ADE_null_bc
+  public :: ADE_robin, ADE_tder_cons, ade_waterflux
   
   contains
     subroutine ADEdispersion(pde_loc, layer, quadpnt, x, tensor, scalar)
@@ -60,7 +61,7 @@ module ADE_fnc
       
       real(kind=rkind), dimension(3,3) :: identity
       real(kind=rkind), dimension(3) :: q_w
-      real(kind=rkind) :: theta, q_abs, tortuo, ths
+      real(kind=rkind) :: theta, q_abs
       integer(kind=ikind) :: D, i
       
      
@@ -83,27 +84,27 @@ module ADE_fnc
 
       
       if (.not. use_richards) then
+
         q_w = ADEpar(layer)%convection
         theta = adepar(layer)%water_cont
-        ths = adepar(layer)%water_cont
+
       else
+
         theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
-        call pde(1)%flux(layer, quadpnt, vector_out = q_w(1:D))
-        ths = vgset(layer)%ths
+        call ade_waterflux(layer, quadpnt, q_w(1:D))
+
       end if
       
 
-      q_abs = 0.0
-      do i=1, D
-        q_abs =q_abs + q_w(i)*q_w(i)
-      end do
-      
-      q_abs = sqrt(q_abs)
-      tortuo = theta**(10.0/3.0)/(ths*ths)
+      q_abs = norm2(q_w(1:D))
       
       
+      ! theta*D = dispersivity*|q| + theta*Dmol, q is the water flux (Darcy flux), the dispersivity tensor
+      ! (contaminant.conf) has fixed axes
       if (present(tensor)) then
-        tensor = theta * (adepar(layer)%diff*q_abs + adepar(layer)%difmol*identity(1:D, 1:D))	
+
+        tensor = adepar(layer)%diff*q_abs + theta*adepar(layer)%difmol*identity(1:D, 1:D)
+
       end if
  
     
@@ -129,8 +130,10 @@ module ADE_fnc
       !> relative scalar value of the nonlinear function 
       real(kind=rkind), intent(out), optional               :: scalar
       
+      real(kind=rkind), dimension(3) :: qtmp
       
-      if (pde_loc%order == 1) then
+      
+      if (.not. use_richards) then
         if (present(vector_out)) then
           vector_out(1:drutes_config%dimen) = adepar(layer)%convection(1:drutes_config%dimen)
         end if
@@ -141,11 +144,12 @@ module ADE_fnc
         end if
       else
         if (present(vector_out)) then
-          call pde(1)%flux(layer, quadpnt, vector_out=vector_out)
+          call ade_waterflux(layer, quadpnt, vector_out(1:drutes_config%dimen))
         end if
         
         if (present(scalar)) then
-          call pde(1)%flux(layer, quadpnt, scalar=scalar)
+          call ade_waterflux(layer, quadpnt, qtmp(1:drutes_config%dimen))
+          scalar = norm2(qtmp(1:drutes_config%dimen))
         end if
 	
       end if
@@ -170,45 +174,65 @@ module ADE_fnc
       !> return value
       real(kind=rkind)                :: val, Rd
       
-      real(kind=rkind) :: theta, thetas, n, kd, csmax, cl, bd
+      real(kind=rkind) :: theta, n, kd, csmax, cl, bd
       integer(kind=ikind) :: i 
       
       
-      if (pde_loc%order == 2) then
+      if (use_richards) then
+
         theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
-        thetas = pde(1)%mass(1)%val(pde(1), layer, x=(/0.0_rkind/)) 
+
       else
+
         theta = adepar(layer)%water_cont
-        thetas = theta
+
       end if
       
+      ! equilibrium sorption: theta dc/dt + rho_b dS(c)/dt = (theta + rho_b dS/dc) dc/dt, rho_b = bulk density
       Rd = 0
-      do i=1, ubound(sorption,2)
-        if (.not. sorption(layer,i)%kinetic) then
-          select case(sorption(layer,i)%name)
-            case("freund")
-              if (abs(1-sorption(layer,i)%third) < 10*epsilon(1.0_rkind)) then
-                kd = sorption(layer,i)%adsorb
-                bd = sorption(layer,i)%bd
-                Rd = Rd + ((1-thetas)*kd)*sorption(layer,i)%ratio
-              else
-                cl = pde_loc%getval(quadpnt)
+
+      if (use_sorption .and. allocated(sorption)) then
+
+        do i=1, ubound(sorption,2)
+
+          if (.not. sorption(layer,i)%kinetic) then
+
+            bd = sorption(layer,i)%bd
+
+            kd = sorption(layer,i)%adsorb
+
+            select case(sorption(layer,i)%name)
+
+              case("freund")
+
+                ! S = kd c^n
                 n = sorption(layer,i)%third
-                kd = sorption(layer,i)%adsorb
-                bd = sorption(layer,i)%bd
-                Rd = Rd + ((1-thetas)*kd*n*cl**(n-1))*sorption(layer,i)%ratio    
-              end if
+
+                if (abs(1-n) < 10*epsilon(1.0_rkind)) then
+
+                  Rd = Rd + bd*kd*sorption(layer,i)%ratio
+
+                else
+
+                  cl = max(pde_loc%getval(quadpnt), epsilon(cl))
+                  Rd = Rd + bd*kd*n*cl**(n-1)*sorption(layer,i)%ratio
+
+                end if
                 
-            case("langmu")
-              cl = pde_loc%getval(quadpnt)
-              csmax = sorption(layer,i)%third
-              kd = sorption(layer,i)%adsorb
-              bd = sorption(layer,i)%bd
-              Rd = Rd + (kd*csmax/(kd*cl+1)**2)*sorption(layer,i)%ratio
+              case("langmu")
+
+                ! S = csmax kd c/(1 + kd c)
+                cl = max(pde_loc%getval(quadpnt), 0.0_rkind)
+                csmax = sorption(layer,i)%third
+                Rd = Rd + bd*kd*csmax/(kd*cl+1)**2*sorption(layer,i)%ratio
              
-          end select
-        end if
-      end do
+            end select
+
+          end if
+
+        end do
+
+      end if
       
       val = Rd + theta
               
@@ -243,12 +267,8 @@ module ADE_fnc
       
       bd = sorption(layer, media_id)%bd
       
-      
-      if (use_richards) then
-        val = bd*sorption(layer, media_id)%ratio*(1-vgset(layer)%ths)
-      else
-        val = bd*sorption(layer, media_id)%ratio*(1-adepar(layer)%water_cont)
-      end if
+      ! theta dc/dt + rho_b ratio ds/dt, rho_b = bulk density, s = sorbed mass per mass of the solid
+      val = bd*sorption(layer, media_id)%ratio
       
       
     end function ADE_tder_cscl
@@ -293,7 +313,7 @@ module ADE_fnc
       real(kind=rkind)                :: val 
       real(kind=rkind)                :: theta
       
-      if (pde_loc%order == 1) then
+      if (.not. use_richards) then
         theta = adepar(layer)%water_cont
       else
         theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
@@ -328,7 +348,7 @@ module ADE_fnc
       real(kind=rkind) :: theta, cl
       
      
-      if (pde_loc%order == 2) then
+      if (use_richards) then
         theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
       else
         theta = adepar(layer)%water_cont
@@ -346,8 +366,8 @@ module ADE_fnc
           case(1)
             val = val + theta*adepar(layer)%lambda(i)
           case default
-            cl = pde_loc%getval(quadpnt)
-            val = theta*adepar(layer)%lambda(i)*cl**(adepar(layer)%orders(i)-1)
+            cl = max(pde_loc%getval(quadpnt), 0.0_rkind)
+            val = val + theta*adepar(layer)%lambda(i)*cl**(adepar(layer)%orders(i)-1)
         end select
       end do
  
@@ -373,7 +393,7 @@ module ADE_fnc
       integer(kind=ikind) :: n, i
       real(kind=rkind) :: theta
       
-      if (pde_loc%order == 2) then
+      if (use_richards) then
         theta = pde(1)%mass(1)%val(pde(1),layer, quadpnt)
       else
         theta = adepar(layer)%water_cont
@@ -516,7 +536,9 @@ module ADE_fnc
     
       real(kind=rkind), dimension(:,:), allocatable, save  :: Dhm
       real(kind=rkind), dimension(:), allocatable, save :: q_w, gradC
-      real(kind=rkind) :: c, cmax, ths
+      real(kind=rkind), dimension(3) :: fluxloc
+      real(kind=rkind) :: c, cmax
+      integer(kind=ikind) :: D
 
       
       if (present(quadpnt) .and. (present(grad) .or. present(x))) then
@@ -536,11 +558,7 @@ module ADE_fnc
       
       if (.not. allocated(Dhm)) allocate(Dhm(drutes_config%dimen, drutes_config%dimen))
       
-      if (pde_loc%order > 1) then
-        ths = vgset(layer)%ths
-      else
-        ths = adepar(layer)%water_cont
-      end if
+      D = drutes_config%dimen
       
       if (present(quadpnt)) then
         c = pde_loc%getval(quadpnt)
@@ -558,12 +576,15 @@ module ADE_fnc
       
       call pde_loc%pde_fnc(pde_loc%order)%dispersion(pde_loc, layer, quadpnt, tensor=Dhm)
       
-      select case(pde_loc%order)
-        case(1)
-          q_w = adepar(layer)%convection
-        case(2)
-          call pde(1)%flux(layer, quadpnt, vector_out=q_w)
-      end select
+      if (use_richards) then
+
+        call ade_waterflux(layer, quadpnt, q_w(1:D))
+
+      else
+
+        q_w(1:D) = adepar(layer)%convection(1:D)
+
+      end if
       
       select case(adepar(layer)%icondtype)
         case("ca", "if")
@@ -573,13 +594,20 @@ module ADE_fnc
       end select
       
       
+      ! solute flux = -theta D grad c + q c (Dhm = theta D)
+      fluxloc(1:D) = cmax*(-matmul(Dhm, gradC) + q_w*c)
+
       if (present(flux)) then
-        flux = cmax*matmul(Dhm, gradC)*ths + cmax*q_w*c
+
+        flux(1:D) = fluxloc(1:D)
+
       end if
 
       
       if (present(flux_length)) then
-        flux_length = dot_product(cmax*matmul(Dhm, gradC)*ths + cmax*q_w*c, cmax*matmul(Dhm, gradC)*ths + cmax*q_w*c)
+
+        flux_length = norm2(fluxloc(1:D))
+
       end if
     
 
@@ -652,7 +680,10 @@ module ADE_fnc
       real(kind=rkind) :: cs, cl
       
       
-      media_id = no_solids - (ubound(pde,1) - pde_loc%order)
+      ! the solid phase of medium media_id is the process adepos + media_id
+      media_id = pde_loc%order - adepos
+
+      proc_cl = adepos
 
       if (sorption(layer, media_id)%kinetic) then
         val = -sorption(layer, media_id)%desorb
@@ -690,21 +721,34 @@ module ADE_fnc
       integer(kind=ikind) :: proc_cl, media_id
       real(kind=rkind) :: cs, csmax, ad, cl
       
-      proc_cl = pde_loc%order - no_solids
-      media_id = no_solids - (ubound(pde,1) - pde_loc%order)
+      ! pde_loc is the solid phase of medium media_id (process adepos + media_id), the liquid is adepos
+      proc_cl = adepos
+      media_id = pde_loc%order - adepos
       
+      ! kinetic sorption ds/dt = val*c - k_desorb*s
       if (sorption(layer, media_id)%kinetic) then
         select case(sorption(layer, media_id)%name)
           case("langmu")
+            ! ds/dt = k_adsorb c (csmax - s) - k_desorb s
             cs = pde_loc%getval(quadpnt)
             csmax = sorption(layer, media_id)%third
             ad = sorption(layer, media_id)%adsorb
             val = max(0.0_rkind, csmax - cs)*ad
           case("freund")
+            ! ds/dt = k_adsorb c^n - k_desorb s, i.e. val = k_adsorb c^(n-1)
             if (abs(sorption(layer, media_id)%third - 1.0_rkind ) > 10*epsilon(1.0_rkind)) then
-              proc_cl = pde_loc%order - media_id
               cl = pde(proc_cl)%getval(quadpnt)
-              val = sorption(layer, media_id)%adsorb*cl**(1-sorption(layer, media_id)%third)
+
+              if (cl > 0) then
+
+                val = sorption(layer, media_id)%adsorb*cl**(sorption(layer, media_id)%third - 1)
+
+              else
+
+                val = 0
+
+              end if
+
             else
               val = sorption(layer, media_id)%adsorb
             end if
@@ -764,15 +808,9 @@ module ADE_fnc
 
       
       class(pde_str), intent(in out) :: pde_loc
-      integer(kind=ikind) :: i, el_id, mat, adepos
+      integer(kind=ikind) :: i, el_id, mat
       
-      if (use_richards) then
-        adepos = 2
-      else
-        adepos = 1
-      end if
 
-      
       do i=1, ubound(pde_loc%solution,1)
         el_id = nodes%element(i)%data(1)
         mat = elements%material(el_id)
@@ -816,5 +854,303 @@ module ADE_fnc
     
     end function ADEcs_mass
     
+
+    !> Robin (Cauchy, third type) boundary condition of the solute in the liquid phase, it prescribes the total
+    !! solute flux q c - theta D grad c through the boundary (outward normal n):
+    !!   type 21 (ade_globals::ade_solflux_code): the total solute inflow is J = value whatever the direction of
+    !!       the water flux, -(q c - theta D grad c).n = J; J = 0 is an impermeable boundary for the solute, e.g.
+    !!       an evaporating surface where the salt accumulates. The advective form of the transport equation has
+    !!       the dispersive flux as its natural boundary flux, theta D grad c . n = J + (q.n) c, i.e. the Robin
+    !!       condition dispersive inflow = alpha (u_ext - c) + q_0 with alpha = -q.n, u_ext = 0, q_0 = J
+    !!       (alpha < 0 on the outflow parts: the dispersive inflow balances the advective outflow).
+    !!   type 22 (ade_globals::ade_cin_code): water inflowing with the concentration c_in = value, total solute
+    !!       inflow q_in c_in, q_in = max(-q.n, 0); alpha = q_in, u_ext = c_in, q_0 = 0. Where the water flows out
+    !!       alpha = 0: the solute leaves with the water (zero dispersive flux).
+    !! The water flux q is the prescribed convection or the Darcy flux of the Richards equation (element average).
+    subroutine ADE_robin(pde_loc, el_id, node_order, value, code, array, bcpts)
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use ADE_globals
+
+      !> pde structure of the solute in the liquid phase
+      class(pde_str), intent(in) :: pde_loc
+      !> element number
+      integer(kind=ikind), intent(in)  :: el_id
+      !> local number of the node in the element, its nodes%edge is the boundary ID
+      integer(kind=ikind), intent(in)  :: node_order
+      !> the prescribed value (J for type 21, c_in for type 22)
+      real(kind=rkind), intent(out), optional    :: value
+      !> boundary code for the assembly: 5 = Robin
+      integer(kind=ikind), intent(out), optional :: code
+      !> Robin values: alpha, u_ext, q_0
+      real(kind=rkind), dimension(:), intent(out), optional :: array
+      !> facet of the element (bcpts%extpt = local vertex opposite the facet)
+      type(bcpts_str), intent(in), optional :: bcpts
+
+      integer(kind=ikind) :: edge_id, j, kk, D, l, layer
+
+      real(kind=rkind) :: bcval, qin, qn, nlen
+
+      real(kind=rkind), dimension(3) :: q, ql, normal
+
+      type(integpnt_str) :: quadpnt
+
+
+      if (present(code)) then
+
+        code = 5
+
+      end if
+
+      if (.not. (present(value) .or. present(array))) RETURN
+
+      edge_id = nodes%edge(elements%data(el_id, node_order))
+
+      if (pde_loc%bc(edge_id)%file) then
+
+        j = bc_series_record(pde_loc%bc(edge_id), time)
+
+        bcval = pde_loc%bc(edge_id)%series(j,2)
+
+      else
+
+        bcval = pde_loc%bc(edge_id)%value
+
+      end if
+
+      if (present(value)) then
+
+        value = bcval
+
+      end if
+
+      if (.not. present(array)) RETURN
+
+      D = drutes_config%dimen
+
+      ! the facet: opposite vertex bcpts%extpt, without facet information (nodes of different IDs on the
+      ! facet) the first boundary facet of the element that contains the node
+      kk = 0
+
+      if (present(bcpts)) then
+
+        kk = bcpts%extpt
+
+      end if
+
+      if (kk < 1 .or. kk > D+1) then
+
+        kk = 0
+
+        if (allocated(elements%bfaceid)) then
+
+          do l=1, D+1
+
+            if (l == node_order) CYCLE
+
+            if (elements%bfaceid(el_id, l) /= 0) then
+
+              kk = l
+
+              EXIT
+
+            end if
+
+          end do
+
+        end if
+
+      end if
+
+      ! outward normal of the facet opposite vertex kk: the gradient of the basis function of vertex kk points
+      ! from the facet to the vertex
+      qin = 0.0_rkind
+
+      qn = 0.0_rkind
+
+      if (kk > 0) then
+
+        normal(1:D) = -elements%ders(el_id, kk, 1:D)
+
+        nlen = norm2(normal(1:D))
+
+        normal(1:D) = normal(1:D)/nlen
+
+        layer = elements%material(el_id)
+
+        if (use_richards) then
+
+          quadpnt%type_pnt = gqnd
+
+          quadpnt%element = el_id
+
+          quadpnt%column = 2
+
+          q(1:D) = 0.0_rkind
+
+          do l=1, ubound(gauss_points%weight,1)
+
+            quadpnt%order = l
+
+            call ade_waterflux(layer, quadpnt, ql(1:D))
+
+            q(1:D) = q(1:D) + ql(1:D)*gauss_points%weight(l)
+
+          end do
+
+          q(1:D) = q(1:D)/sum(gauss_points%weight)
+
+        else
+
+          q(1:D) = adepar(layer)%convection(1:D)
+
+        end if
+
+        qn = dot_product(q(1:D), normal(1:D))
+
+        qin = max(-qn, 0.0_rkind)
+
+      end if
+
+      array = 0.0_rkind
+
+      select case(pde_loc%bc(edge_id)%code)
+
+        case(ade_solflux_code)
+
+          ! conservative form (natural condition = total flux): the total inflow is prescribed directly
+          if (ade_conservative) then
+
+            array(1) = 0.0_rkind
+
+            array(2) = 0.0_rkind
+
+            array(3) = bcval
+
+            RETURN
+
+          end if
+
+          array(1) = -qn
+
+          array(2) = 0.0_rkind
+
+          array(3) = bcval
+
+        case(ade_cin_code)
+
+          ! conservative form: inflow -q.n c_in, at the outflow the advective outflow q.n c is the Robin term
+          ! alpha (0 - c) with alpha = q.n
+          if (ade_conservative) then
+
+            if (qn < 0.0_rkind) then
+
+              array(1) = 0.0_rkind
+
+              array(2) = 0.0_rkind
+
+              array(3) = -qn*bcval
+
+            else
+
+              array(1) = qn
+
+              array(2) = 0.0_rkind
+
+              array(3) = 0.0_rkind
+
+            end if
+
+            RETURN
+
+          end if
+
+          array(1) = qin
+
+          array(2) = bcval
+
+          array(3) = 0.0_rkind
+
+      end select
+
+
+    end subroutine ADE_robin
+
+
+
+    !> water flux transporting the solute: the liquid flux of REevap (without the vapor flux), otherwise the flux
+    !! of the Richards equation (process 1), which includes the buoyancy term for the density dependent flow
+    subroutine ade_waterflux(layer, quadpnt, q)
+      use typy
+      use global_objs
+      use pde_objs
+      use ADE_globals
+
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> water flux [L.T^-1]
+      real(kind=rkind), dimension(:), intent(out) :: q
+
+
+      if (associated(ade_liqflux)) then
+
+        call ade_liqflux(pde(1), layer, quadpnt, vector_out=q)
+
+      else
+
+        call pde(1)%flux(layer, quadpnt, vector_out=q)
+
+      end if
+
+    end subroutine ade_waterflux
+
+
+
+
+
+    !> capacity of the conservative form of the transport equation (coupled with REevap): the water content of
+    !! the previous time level theta^n and the sorption terms of ADE_tder_coef,
+    !! \f[ \frac{\theta c - \theta^n c^n}{\Delta t} = \theta^n \frac{c - c^n}{\Delta t} + c \frac{\theta - \theta^n}{\Delta t} \f],
+    !! the second term is ADE_coupling::ADE_cons_cap_ch and ADE_coupling::ADE_cons_zerord
+    function ADE_tder_cons(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use ADE_globals
+
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> capacity
+      real(kind=rkind) :: val
+
+      type(integpnt_str) :: quadpnt_loc
+      real(kind=rkind) :: thnew, thold
+
+
+      val = ADE_tder_coef(pde_loc, layer, quadpnt)
+
+      quadpnt_loc = quadpnt
+
+      quadpnt_loc%column = 2
+
+      thnew = pde(1)%mass(1)%val(pde(1), layer, quadpnt_loc)
+
+      quadpnt_loc%column = 1
+
+      thold = pde(1)%mass(1)%val(pde(1), layer, quadpnt_loc)
+
+      val = val - thnew + thold
+
+    end function ADE_tder_cons
+
 
 end module ADE_fnc

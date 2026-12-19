@@ -214,7 +214,7 @@ module heat_reader
       call fileread(n, file_heat, ranges=(/1_ikind, nodes%kolik/),&
         errmsg=trim(msg))
 
-      if (cut(drutes_config%name) == "REevap") then
+      if (with_evaporation) then
 
         ! surface energy balance (code 3): meteorological data from drutes.conf/evaporation/, no 101.bc file
         call readbcvals(picard_tol=pde_loc%picard_tol, unitW=file_heat, struct=pde_loc%bc, dimen=n, &

@@ -74,6 +74,12 @@ module femmat
       real(kind=rkind), dimension(ubound(pde,1)) :: linf
       !> number of consecutive iterations with a growing Picard change
       integer(kind=ikind) :: picard_grows
+      !> current stage and number of stages of a staged solution (pde_common%stage)
+      integer(kind=ikind) :: stage, nstages
+      !> iteration count of the current stage and the largest one of all stages
+      integer(kind=ikind) :: stage_itcount, stage_itmax
+      !> the current stage is nonlinear
+      logical :: stage_nonlinear
       
      
 !      real(kind=rkind), dimension(2) :: printtimes
@@ -88,202 +94,303 @@ module femmat
       fin = maxval(pde(proc)%permut(:))
       itcount = 0
       allocate(vcttmp(ubound(pde_common%bvect,1)))
-      
-      picard_old = huge(picard_old)
 
-      picard_first = huge(picard_first)
+      ! one way couplings are solved in stages (pde_common%stage), otherwise all processes together
+      if (allocated(pde_common%stage)) then
 
-      picard_grows = 0
+        nstages = maxval(pde_common%stage)
+
+        if (.not. allocated(pde_common%active)) allocate(pde_common%active(ubound(pde,1)))
+
+      else
+
+        nstages = 1
+
+      end if
+
+      stage_itmax = 0
       
 !      printtimes = [10.0_rkind, 200.0_rkind]
-      
-      do
 
-        itcount = itcount + 1
+      stages: do stage = 1, nstages
+
+        if (nstages > 1) then
+
+          pde_common%active = (pde_common%stage == stage)
+
+          stage_nonlinear = pde_common%stage_nonlinear(stage)
+
+        else
+
+          stage_nonlinear = pde_common%nonlinear
+
+        end if
+
+        stage_itcount = 0
+
+        picard_old = huge(picard_old)
+
+        picard_first = huge(picard_first)
+
+        picard_grows = 0
+      
+        do
+
+          itcount = itcount + 1
+
+          stage_itcount = stage_itcount + 1
+
+          stage_itmax = max(stage_itmax, stage_itcount)
 
     
-        call assemble_mat(ierr)
+          call assemble_mat(ierr)
 
-        if (record_solver_time) call cpu_time(solver_start)
+          if (record_solver_time) call cpu_time(solver_start)
         
-        solver_error = .false.
-        call solve_matrix(spmatrix, pde_common%bvect(1:fin), pde_common%xvect(1:fin,3),  itmax1=fin, &
-            reps1=1e-14_rkind, itfin1=pcg_it, repsfin1=reps_err)
-            
-        xvect_stamp = xvect_stamp + 1
-         
-!        if (time > printtimes(printpos) .and. .not. printed(printpos) ) then
-!			write(unit=mtxname, fmt=*) int2char(printpos), ".mtx"
-!			printed(printpos) = .true.
-!			call printmtx(spmatrix, name=cut(mtxname))
-!			printpos = min(ubound(printtimes,1), printpos + 1)
-!		end if
-            
-        if (solver_error) then
+          solver_error = .false.
+          call solve_matrix(spmatrix, pde_common%bvect(1:fin), pde_common%xvect(1:fin,3),  itmax1=fin, &
+              reps1=1e-14_rkind, itfin1=pcg_it, repsfin1=reps_err)
 
-          ierr = 1
-          success = .false.
-          iter_succesfull = .false.
-          call write_log("linear solver failed, time step rejected")
-          ! restart the step from the previous time level, as for a failed Picard iteration
-          call results_eraser()
-          EXIT
+          ! staged solution: the processes outside the current stage keep their values (their rows were
+          ! identities with a zero right-hand side, see assemble_mat)
+          call restore_inactive()
+            
+          xvect_stamp = xvect_stamp + 1
+            
+          if (solver_error) then
 
-        end if
+            ierr = 1
+            success = .false.
+            iter_succesfull = .false.
+            call write_log("linear solver failed, time step rejected")
+            ! restart the step from the previous time level, as for a failed Picard iteration
+            call results_eraser()
+            EXIT stages
+
+          end if
         
         
-        if (itersolver) then
+          if (itersolver) then
 
-          write(unit=file_itcg, fmt=*) time, pcg_it, reps_err
-          call flush(file_itcg)
+            write(unit=file_itcg, fmt=*) time, pcg_it, reps_err
+            call flush(file_itcg)
 
-        end if
+          end if
             
-        if (record_solver_time) then
+          if (record_solver_time) then
 
-          call cpu_time(solver_end)
-          write(unit=solver_time_file, fmt=*) time, solver_end - solver_start
-          call flush(solver_time_file)
+            call cpu_time(solver_end)
+            write(unit=solver_time_file, fmt=*) time, solver_end - solver_start
+            call flush(solver_time_file)
 
-        end if
+          end if
           
   
-        ! a linear solver failure is reported by solver_error above (the former proxy pcg_it > 0.55*fin,
-        ! which shortened the time step, only matched GMRES on small systems)
-        ierr = 0
+          ! a linear solver failure is reported by solver_error above (the former proxy pcg_it > 0.55*fin,
+          ! which shortened the time step, only matched GMRES on small systems)
+          ierr = 0
 		  
     
-        ! largest change of the solution of each equation (L-infinity norm, in the units of its solution)
-        ! scaled by the tolerance of that equation; converged when error <= iter_criterion (1 by default),
-        ! i.e. every equation is within its own tolerance (mixed units of coupled problems are not compared)
-        error = 0
+          ! largest change of the solution of each equation (L-infinity norm, in the units of its solution)
+          ! scaled by the tolerance of that equation; converged when error <= iter_criterion (1 by default),
+          ! i.e. every equation is within its own tolerance (mixed units of coupled problems are not compared);
+          ! in a staged solution only the equations of the current stage are tested
+          error = 0
 
-        do proc=1, ubound(pde,1)
-
-          linf(proc) = 0
-
-          do i=1, ubound(pde(proc)%permut,1)
-
-            k = pde(proc)%permut(i)
-
-            if (k > 0) then
-
-              linf(proc) = max(linf(proc), abs(pde_common%xvect(k,2) - pde_common%xvect(k,3)))
-
-            end if
-
-          end do
-
-          error = max(error, linf(proc)/pde(proc)%picard_tol)
-
-        end do
-        
-        
-        write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion (max change/tolerance):", error
-        
-        ! time, scaled criterion, largest change of each equation in its units
-        write(unit=file_picard, fmt=*) time, error, linf
-   
-        if (itcount == 1 .or. error <= iter_criterion) then
+          linf = 0
 
           do proc=1, ubound(pde,1)
 
-            top = pde(proc)%permut(1)
-            bot = pde(proc)%permut(ubound(pde(proc)%permut,1))
-            dt_fine = pde(proc)%dt_check()
+            if (.not. proc_active(proc)) CYCLE
+
+            do i=1, ubound(pde(proc)%permut,1)
+
+              k = pde(proc)%permut(i)
+
+              if (k > 0) then
+
+                linf(proc) = max(linf(proc), abs(pde_common%xvect(k,2) - pde_common%xvect(k,3)))
+
+              end if
+
+            end do
+
+            error = max(error, linf(proc)/pde(proc)%picard_tol)
+
+          end do
+        
+        
+          write(unit=terminal, fmt=*) "Nonlinear solver convergence criterion (max change/tolerance):", error
+        
+          ! time, scaled criterion, largest change of each equation in its units
+          write(unit=file_picard, fmt=*) time, error, linf
+   
+          if (stage_itcount == 1 .or. error <= iter_criterion) then
+
+            do proc=1, ubound(pde,1)
+
+              if (.not. proc_active(proc)) CYCLE
+
+              top = pde(proc)%permut(1)
+              bot = pde(proc)%permut(ubound(pde(proc)%permut,1))
+              dt_fine = pde(proc)%dt_check()
+
+            end do
+
+          else
+
+            dt_fine = .true.
+
+          end if
+
+
+          if (.not.(dt_fine)) then
+
+            ierr = 2
+            success = .false.
+            EXIT stages
+
+          end if
+        
+          ! divergence: the change grows in two consecutive iterations, or exceeds the change of the first
+          ! iteration; a single rise is a common oscillation of the Picard iteration near the tolerance and is
+          ! accepted (rejecting it halved the time step needlessly), stagnation is stopped by max_itcount
+          if (stage_itcount == 1) picard_first = error
+
+          if (stage_itcount >= 2 .and. error > picard_old) then
+
+            picard_grows = picard_grows + 1
+
+          else
+
+            picard_grows = 0
+
+          end if
+
+          if (stage_itcount >= 3 .and. (picard_grows >= 2 .or. error > picard_first)) then
+
+            ierr = 2
+            success = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+
+          picard_old = error
+        
+          if (isnan(error)) then
+
+            ierr = 2
+            success = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+				
+
+          ! a linear problem (stage) is solved exactly by the first iteration
+          if (error <= iter_criterion .or. .not. stage_nonlinear) then
+
+            ! the next stage is solved with the converged values of this stage
+            pde_common%xvect(:,2) = pde_common%xvect(:,3)
+          
+            xvect_stamp = xvect_stamp + 1
+
+            if (stage < nstages) CYCLE stages
+
+            if (ierr /= -1) ierr = 0
+          
+            if (drutes_config%check4mass) then
+
+              call make_print("separately")
+              call do_masscheck()
+            
+            end if
+
+            call results_extractor()
+
+            success = .true.
+            iter_succesfull = .true.
+
+            EXIT stages
+
+          else
+
+            pde_common%xvect(:,2) = pde_common%xvect(:,3)
+          
+            xvect_stamp = xvect_stamp + 1
+
+          end if
+
+          if (stage_itcount >= max_itcount) then
+
+            ierr = 1
+            success = .false.
+            iter_succesfull = .false.
+            call results_eraser()
+            EXIT stages
+
+          end if
+
+        end do
+
+      end do stages
+
+      ! the time step control (fem::evol_dt) compares the iteration count with max_itcount: the stages are
+      ! separate Picard iterations, the largest count of a stage is reported
+      itcount = stage_itmax
+
+      if (allocated(pde_common%active)) deallocate(pde_common%active)
+
+
+      contains
+
+
+        !> .true. if the process is solved in the current stage (always for an unstaged solution)
+        !> staged solution: xvect(:,3) = xvect(:,2) for the degrees of freedom of the processes outside the
+        !! current stage
+        subroutine restore_inactive()
+
+          integer(kind=ikind) :: iproc, inode, kdof
+
+
+          if (.not. allocated(pde_common%active)) RETURN
+
+          do iproc=1, ubound(pde,1)
+
+            if (pde_common%active(iproc)) CYCLE
+
+            do inode=1, ubound(pde(iproc)%permut,1)
+
+              kdof = pde(iproc)%permut(inode)
+
+              if (kdof > 0) then
+
+                pde_common%xvect(kdof,3) = pde_common%xvect(kdof,2)
+
+              end if
+
+            end do
 
           end do
 
-        else
-
-          dt_fine = .true.
-
-        end if
+        end subroutine restore_inactive
 
 
-        if (.not.(dt_fine)) then
+        function proc_active(iproc) result(act)
 
-          ierr = 2
-          success = .false.
-          RETURN
+          !> process number
+          integer(kind=ikind), intent(in) :: iproc
 
-        end if
-        
-        ! divergence: the change grows in two consecutive iterations, or exceeds the change of the first
-        ! iteration; a single rise is a common oscillation of the Picard iteration near the tolerance and is
-        ! accepted (rejecting it halved the time step needlessly), stagnation is stopped by max_itcount
-        if (itcount == 1) picard_first = error
-
-        if (itcount >= 2 .and. error > picard_old) then
-
-          picard_grows = picard_grows + 1
-
-        else
-
-          picard_grows = 0
-
-        end if
-
-        if (itcount >= 3 .and. (picard_grows >= 2 .or. error > picard_first)) then
-
-          ierr = 2
-          success = .false.
-          call results_eraser()
-          RETURN
-
-        end if
-
-        picard_old = error
-        
-        if (isnan(error)) then
-
-          ierr = 2
-          success = .false.
-          call results_eraser()
-          RETURN
-
-        end if
-				
+          logical :: act
 
 
+          act = .true.
 
-        ! a linear problem is solved exactly by the first iteration
-        if (error <= iter_criterion .or. .not. pde_common%nonlinear) then
+          if (allocated(pde_common%active)) act = pde_common%active(iproc)
 
-          if (ierr /= -1) ierr = 0
-          
-          if (drutes_config%check4mass) then
 
-            call make_print("separately")
-            call do_masscheck()
-            
-          end if
-
-          call results_extractor()
-
-          success = .true.
-          iter_succesfull = .true.
-          RETURN
-
-        else
-
-          pde_common%xvect(:,2) = pde_common%xvect(:,3)
-          
-          xvect_stamp = xvect_stamp + 1
-
-        end if
-
-        if (itcount >= max_itcount) then
-
-          ierr = 1
-          success = .false.
-          iter_succesfull = .false.
-          call results_eraser()
-          EXIT
-
-        end if
-
-      end do
+        end function proc_active
 
     end subroutine solve_picard
     
@@ -375,6 +482,35 @@ module femmat
 
       end do
 
+      ! staged solution: the equations of the processes outside the current stage are identities with a zero
+      ! right-hand side (in2global skips their rows and moves their known values xvect(:,2) to the right-hand
+      ! side of the active rows), so the relative residual of an iterative solver is that of the active stage
+      ! alone (a right-hand side u = current value made the pressure heads dominate |b| and left the transport
+      ! rows of the 3D problems unconverged); solve_picard restores the values after the solve
+      if (allocated(pde_common%active)) then
+
+        do proc=1, ubound(pde,1)
+
+          if (pde_common%active(proc)) CYCLE
+
+          do i=1, ubound(pde(proc)%permut,1)
+
+            k = pde(proc)%permut(i)
+
+            if (k > 0) then
+
+              call spmatrix%set(1.0_rkind, k, k)
+
+              pde_common%bvect(k) = 0.0_rkind
+
+            end if
+
+          end do
+
+        end do
+
+      end if
+
       printedk=.false.
 
     end subroutine assemble_mat
@@ -404,6 +540,8 @@ module femmat
       integer(kind=ikind), dimension(3) :: facend
       real(kind=rkind) :: value, facearea, faceval, savedtime
       real(kind=rkind), dimension(:), allocatable :: unew, rloc
+      !> xvect(:,1) saved during the flux assembly
+      real(kind=rkind), dimension(:), allocatable :: xprev
       real(kind=rkind), dimension(:,:), allocatable :: rnode, known
       real(kind=rkind), dimension(3) :: robin, coef
       real(kind=rkind), dimension(4,4) :: mrob
@@ -439,6 +577,17 @@ module femmat
       ! the solver evaluated the boundary values at the beginning of the step
       savedtime = time
       time = time - time_step
+
+      ! the same for the previous time level: results_extractor has already moved the new solution to
+      ! xvect(:,1), the coefficients that read the previous level from xvect(:,1) (the mixed form sources of
+      ! Re_dual and freeze) need the level of the beginning of the step, which is in xvect(:,4)
+      allocate(xprev(ubound(pde_common%xvect,1)))
+
+      xprev = pde_common%xvect(:,1)
+
+      pde_common%xvect(:,1) = pde_common%xvect(:,4)
+
+      xvect_stamp = xvect_stamp + 1
 
       do i=1, elements%kolik
 
@@ -554,6 +703,12 @@ module femmat
       end do
 
       time = savedtime
+
+      pde_common%xvect(:,1) = xprev
+
+      xvect_stamp = xvect_stamp + 1
+
+      deallocate(xprev)
 
       ! remainder (Dirichlet or seepage reaction) goes to the node's boundary ID
       do proc=1, ubound(pde,1)

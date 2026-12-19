@@ -14,7 +14,9 @@
 
 
 module evap_heat_constitutive
+  use ADE_solprops
 
+  public :: heatdiffTc, heatcap_Tc
   public :: heatcap_TT, heatcap_Th, heat_cond, convection4heat, heatdiffTh,  heatsrc_w_roots, latentheat, heat_flux4evap
 
   private :: water_cap, vapour_cap
@@ -260,11 +262,11 @@ module evap_heat_constitutive
 !      qv = 0
       
       if (present(vector_out)) then
-        vector_out(1:D) = C_liq*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv
+        vector_out(1:D) = C_liq*nob_cpfactor(quadpnt)*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv
       end if
       
       if (present(scalar)) then
-        scalar = norm2(C_liq*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv)
+        scalar = norm2(C_liq*nob_cpfactor(quadpnt)*dens_liquid(quadpnt)*ql + C_vap*dens_liquid(quadpnt)*qv)
       end if
       
     end subroutine convection4heat
@@ -357,7 +359,7 @@ module evap_heat_constitutive
       type(integpnt_str), intent(in) :: quadpnt
       real(kind=rkind) :: val
       
-      val = C_liq * dens_liquid(quadpnt)
+      val = C_liq * nob_cpfactor(quadpnt) * dens_liquid(quadpnt)
     
     end function water_cap
     
@@ -394,6 +396,93 @@ module evap_heat_constitutive
       val = 2.501e6 - 2369.2*pde(heat_ord)%getval(quadpnt)
     
     end function latentheat
+
+
+
+    !> heat transport row, solute column: latent heat of the vapor flux driven by the concentration gradient,
+    !! \f[ \rho_l L K_{cv} \f], Noborio et al. (1996) eqs. [10] and [13]
+    subroutine heatdiffTc(pde_loc, layer, quadpntin, x, tensor, scalar)
+      use typy
+      use global_objs
+      use pde_objs
+      use evapglob
+      use evap_RE_constitutive
+
+      class(pde_str), intent(in) :: pde_loc
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpntin
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> second order tensor of the coefficient
+      real(kind=rkind), dimension(:,:), intent(out), optional :: tensor
+      !> relative scalar value of the nonlinear function
+      real(kind=rkind), intent(out), optional                 :: scalar
+
+      integer(kind=ikind) :: D, i
+      real(kind=rkind) :: val
+      type(integpnt_str) :: quadpnt
+
+
+      quadpnt = quadpntin
+
+      quadpnt%preproc = .true.
+
+      D = drutes_config%dimen
+
+      val = dens_liquid(quadpnt)*latentheat(quadpnt)*cond_vc(layer, quadpnt)
+
+      if (present(tensor)) then
+
+        tensor(1:D, 1:D) = 0.0_rkind
+
+        do i=1, D
+
+          tensor(i,i) = val
+
+        end do
+
+      end if
+
+      if (present(scalar)) then
+
+        scalar = val
+
+      end if
+
+    end subroutine heatdiffTc
+
+
+    !> heat transport row, solute column: latent heat of the change of the vapor content with the concentration,
+    !! \f[ \rho_l L \frac{\partial \theta_v}{\partial c} \f]
+    function heatcap_Tc(pde_loc, layer, quadpntin, x) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use evapglob
+      use evap_RE_constitutive
+
+      class(pde_str), intent(in) :: pde_loc
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpntin
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> return value
+      real(kind=rkind)                :: val
+
+      type(integpnt_str) :: quadpnt
+
+
+      quadpnt = quadpntin
+
+      quadpnt%preproc = .true.
+
+      val = dens_liquid(quadpnt)*latentheat(quadpnt)*REcapacityhc(pde(re_ord), layer, quadpnt)
+
+    end function heatcap_Tc
 
 
 end module evap_heat_constitutive

@@ -62,6 +62,8 @@ module capmat
       integer(kind=ikind) :: iproc, jproc, limits, ll, jj
       integer(kind=ikind), dimension(:,:), allocatable, save :: layer
       type(integpnt_str) :: quadpnt
+      !> capacity coefficient at the Gauss points, evaluated once per element and block
+      real(kind=rkind), dimension(64) :: gelast
 
 
       if (.not. allocated(layer)) then
@@ -93,15 +95,30 @@ module capmat
       
 
       do iproc=1, ubound(pde,1)
+
+        ! staged solution: the rows of the processes outside the current stage are not needed
+        if (allocated(pde_common%active)) then
+
+          if (.not. pde_common%active(iproc)) CYCLE
+
+        end if
+
         if (pde(iproc)%diffusion) then
           do jproc=1, ubound(pde,1)
             pde_block_column = jproc
+
+            do i=1, ubound(gauss_points%weight,1)
+
+              quadpnt%order = i
+
+              gelast(i) = pde(iproc)%pde_fnc(jproc)%elasticity(pde(iproc), layer(iproc, jproc), quadpnt)
+
+            end do
+
             do l=1,  limits
               do j=1,  limits
                 do i=1, ubound(gauss_points%weight,1)
-                  quadpnt%order = i
-                  tmp =  -pde(iproc)%pde_fnc(jproc)%elasticity(pde(iproc), layer(iproc, jproc), &
-                  quadpnt)*base_fnc(j,i)*base_fnc(l,i)*gauss_points%weight(i)
+                  tmp =  -gelast(i)*base_fnc(j,i)*base_fnc(l,i)*gauss_points%weight(i)
                   ll = l + limits*(iproc-1)
                   jj = j + limits*(jproc-1)
                   cap_mat(ll,jj) = cap_mat(ll,jj) + tmp
@@ -157,6 +174,8 @@ module capmat
       integer(kind=ikind) :: iproc, jproc, limits, ll, jj
       integer(kind=ikind), dimension(:,:), allocatable, save :: layer
       type(integpnt_str) :: quadpnt
+      !> capacity coefficient at the Gauss points, evaluated once per element and block
+      real(kind=rkind), dimension(64) :: gelast
 
       if (.not. allocated(layer)) then
         allocate(layer(ubound(pde,1), ubound(pde,1)))
@@ -184,15 +203,30 @@ module capmat
 
 
       do iproc=1, ubound(pde,1)
+
+        ! staged solution: the rows of the processes outside the current stage are not needed (stay zero)
+        if (allocated(pde_common%active)) then
+
+          if (.not. pde_common%active(iproc)) CYCLE
+
+        end if
+
         do jproc=1, ubound(pde,1)
           pde_block_column = jproc
           if (pde(iproc)%diffusion) then
+
+            do i=1, ubound(gauss_points%weight,1)
+
+              quadpnt%order = i
+
+              gelast(i) = pde(iproc)%pde_fnc(jproc)%elasticity(pde(iproc), layer(iproc, jproc), quadpnt)
+
+            end do
+
             do l=1,  limits
               do j=1,  limits
                 do i=1, ubound(gauss_points%weight,1)
-                  quadpnt%order = i
-                  tmp =  -pde(iproc)%pde_fnc(jproc)%elasticity(pde(iproc), layer(iproc, jproc), &
-                  quadpnt)*base_fnc(j,i)*base_fnc(l,i)*gauss_points%weight(i)
+                  tmp =  -gelast(i)*base_fnc(j,i)*base_fnc(l,i)*gauss_points%weight(i)
                   ll = l + limits*(iproc-1)
                   jj = j + limits*(jproc-1)
                   cap_mat(ll,jj) = cap_mat(ll,jj) + tmp

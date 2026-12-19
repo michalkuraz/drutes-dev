@@ -29,7 +29,7 @@ module re_total
   public :: iconddebouss
   public :: retot_seepage
   public :: retot_well
-  public :: retot_cos1d
+  public :: retot_cos1d, retot_elevation
   
   contains
   
