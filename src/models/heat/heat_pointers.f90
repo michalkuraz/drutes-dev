@@ -92,6 +92,7 @@ module heat_pointers
       use heat_fnc
       use heat_reader
       use re_constitutive
+      use stabilization, only: stab_config
 !       use evap_bc
       
       
@@ -111,6 +112,9 @@ module heat_pointers
       pde_loc%pde_fnc(pde_loc%order)%elasticity => heat_elast
             
       pde_loc%pde_fnc(pde_loc%order)%zerord => heat_source
+
+      ! optional SUPG / shock capturing of the heat convection (femtools/stabilization.f90)
+      call stab_config(pde_loc, "drutes.conf/heat/stabilization.conf")
       
 	  
       do i=lbound(pde_loc%bc,1), ubound(pde_loc%bc,1)

@@ -299,7 +299,7 @@ $(OBJDIR)/heat_fnc.o: $(CORE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/geom_tools.
 $(OBJDIR)/heat_reader.o: $(CORE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o src/models/heat/heat_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_reader.f90 -o $@
 
-$(OBJDIR)/heat_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o $(OBJDIR)/heat_reader.o $(OBJDIR)/ADE_globals.o src/models/heat/heat_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/heat_pointers.o: $(CORE_obj) $(RE_obj) $(OBJDIR)/heat_globals.o $(OBJDIR)/heat_fnc.o $(OBJDIR)/heat_reader.o $(OBJDIR)/ADE_globals.o $(OBJDIR)/stabilization.o src/models/heat/heat_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/heat/heat_pointers.f90 -o $@
 #------end HEAT_obj-------------------------------------
 
@@ -331,7 +331,7 @@ $(OBJDIR)/ADE_fnc.o: $(CORE_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/re_globals.o 
 $(OBJDIR)/ADE_reader.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o src/models/ADE/ADE_reader.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_reader.f90 -o $@
 
-$(OBJDIR)/ADE_pointers.o: $(FROZEN_obj) $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_solprops.o $(OBJDIR)/ADE_coupling.o $(OBJDIR)/ADE_frzsalt.o $(REevap_obj) src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/ADE_pointers.o: $(FROZEN_obj) $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ADE_globals.o $(OBJDIR)/ADE_reader.o $(RE_obj) $(OBJDIR)/ADE_fnc.o $(OBJDIR)/ADE_solprops.o $(OBJDIR)/ADE_coupling.o $(OBJDIR)/ADE_frzsalt.o $(REevap_obj) $(OBJDIR)/stabilization.o src/models/ADE/ADE_pointers.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_pointers.f90 -o $@
 $(OBJDIR)/ADE_solprops.o: $(CORE_obj) $(TOOLS_obj) $(RE_obj) src/models/ADE/ADE_solprops.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/ADE/ADE_solprops.f90 -o $@
@@ -389,7 +389,7 @@ $(OBJDIR)/fem_tools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(PMAoo_obj) $(
 $(OBJDIR)/feminittools.o: $(CORE_obj) $(MATHTOOLS_obj) $(TOOLS_obj) $(RE_obj) $(PMAoo_obj) $(OBJDIR)/point_sources.o src/femtools/feminittools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/feminittools.f90 -o $@
 
-$(OBJDIR)/stabilization.o: $(CORE_obj) src/femtools/stabilization.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/stabilization.o: $(CORE_obj) $(OBJDIR)/readtools.o src/femtools/stabilization.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/femtools/stabilization.f90 -o $@
 
 $(OBJDIR)/facet_integrals.o: $(CORE_obj) $(TOOLS_obj) src/femtools/facet_integrals.f90 | $(BUILD) $(OBJDIR) $(MODDIR)

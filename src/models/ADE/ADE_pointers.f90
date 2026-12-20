@@ -209,6 +209,7 @@ module ADE_pointers
       use freeze_fnc, only: all_fluxes, capacityhc, capacityTc, diffhc, diffTc, frz_buoyancy, frz_buoyancy_heat
       use freeze_helper, only: thetal
       use ADE_frzsalt
+      use stabilization, only: stab_config
       
       integer(kind=ikind) :: i
       real(kind=rkind) :: r
@@ -479,6 +480,9 @@ module ADE_pointers
         pde_common%nonlinear = ade_nonlinear()
 
       end if
+
+      ! optional SUPG / shock capturing of the solute transport (femtools/stabilization.f90)
+      call stab_config(pde(adepos), "drutes.conf/ADE/stabilization.conf")
       
     
     end subroutine ADE

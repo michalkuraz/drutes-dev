@@ -19,13 +19,16 @@
 !! they only switch them on through pde%stab and, if needed, adjust the pointwise
 !! coefficients through the hook pde%stab_point. The element procedure supg_shock_element
 !! matches the pde%stabilize_element interface and is called after the Galerkin element assembly.
+!! It stabilizes the diagonal block of the process pde_loc%order, so it works for a single equation
+!! as well as for one equation of a coupled (monolithic) system. A model with convection enables it
+!! for its process by a single call of stab_config with its own configuration file.
 !<
 module stabilization
 
   use typy
   implicit none
   private
-  public :: supg_shock_element, supg_tau, supg_terms, shock_diffusivity, shock_terms
+  public :: supg_shock_element, supg_tau, supg_terms, shock_diffusivity, shock_terms, stab_config
 
 contains
 
@@ -87,7 +90,7 @@ contains
   !! divtensor add div(q)*u - div(D).grad(u) (conservative form with a reconstructed velocity).
   !! The P1 Hessian is zero.
   pure subroutine supg_terms(q, capacity, tensor, gradients, basis, dt, transient, &
-                             reaction, source, factor, mass, stiffness, rhs, divq, divtensor)
+                             reaction, source, factor, mass, stiffness, rhs, divq, divtensor, steady_tau)
 
     real(kind=rkind), dimension(:), intent(in) :: q
     real(kind=rkind), intent(in) :: capacity
@@ -101,7 +104,10 @@ contains
     real(kind=rkind), dimension(:), intent(out) :: rhs
     real(kind=rkind), intent(in), optional :: divq
     real(kind=rkind), dimension(:), intent(in), optional :: divtensor
+    !> tau from the spatial scales only (no time scale 2/dt), the temporal SUPG term stays
+    logical, intent(in), optional :: steady_tau
     real(kind=rkind) :: tau
+    logical :: tau_transient
     real(kind=rkind), dimension(size(basis)) :: test
     real(kind=rkind), dimension(size(basis)) :: convective_derivative
     real(kind=rkind) :: rate
@@ -127,7 +133,17 @@ contains
       drift = drift - divtensor
     end if
 
-    tau = factor*supg_tau(q/capacity, tensor/capacity, gradients, dt, transient, rate/capacity)
+    tau_transient = transient
+
+    if (present(steady_tau)) then
+
+      if (steady_tau) then
+        tau_transient = .false.
+      end if
+
+    end if
+
+    tau = factor*supg_tau(q/capacity, tensor/capacity, gradients, dt, tau_transient, rate/capacity)
     test = tau*matmul(gradients, q/capacity)
     convective_derivative = matmul(gradients, drift)
 
@@ -249,8 +265,12 @@ contains
     type(integpnt_str), intent(in), optional :: quadpnt_in
     type(integpnt_str) :: point, nodepoint
     integer(kind=ikind) :: l, j, D, n
+    integer(kind=ikind) :: proc
+    integer(kind=ikind) :: offset
     integer(kind=ikind) :: layer
     real(kind=rkind), dimension(3) :: q, divtensor
+    real(kind=rkind), dimension(3) :: qcons
+    real(kind=rkind), dimension(4) :: previous
     real(kind=rkind), dimension(3, 3) :: tensor
     real(kind=rkind) :: capacity, cap_old
     real(kind=rkind) :: reaction
@@ -272,11 +292,19 @@ contains
     end if
 
     D = drutes_config%dimen
+
     n = D + 1
 
-    if (ubound(pde,1) /= 1 .or. size(stiff_mat, 1) /= n) then
-      error stop 'SUPG/shock capturing (femtools/stabilization.f90) requires a single scalar P1 equation'
+    ! the diagonal block of this process in the local matrix of the (possibly coupled) system
+    proc = pde_loc%order
+
+    offset = (proc - 1)*n
+
+    if (size(stiff_mat, 1) /= n*ubound(pde,1)) then
+      error stop 'SUPG/shock capturing (femtools/stabilization.f90) requires P1 elements'
     end if
+
+    previous(1:n) = elnode_prev(offset + 1:offset + n)
 
     if (.not. pde_loc%diffusion) then
       error stop 'SUPG/shock capturing requires the Galerkin diffusion assembly'
@@ -319,16 +347,23 @@ contains
     do l = 1, size(gauss_points%weight)
 
       point%order = l
-      call pde_loc%pde_fnc(1)%convection(pde_loc, layer, point, vector_out=q(1:D))
+
+      ! the velocity is the sum of the convective and the conservative (div(q u)) convection terms,
+      ! the model uses one of them, the other one is dummy
+      call pde_loc%pde_fnc(proc)%convection(pde_loc, layer, point, vector_out=q(1:D))
+
+      call pde_loc%pde_fnc(proc)%cons_convect(pde_loc, layer, point, vector_out=qcons(1:D))
+
+      q(1:D) = q(1:D) + qcons(1:D)
 
       if (norm2(q(1:D)) <= 0) then
         cycle
       end if
 
-      capacity = pde_loc%pde_fnc(1)%elasticity(pde_loc, layer, point)
-      call pde_loc%pde_fnc(1)%dispersion(pde_loc, layer, point, tensor=tensor(1:D, 1:D))
-      reaction = pde_loc%pde_fnc(1)%reaction(pde_loc, layer, point)
-      source = pde_loc%pde_fnc(1)%zerord(pde_loc, layer, point)
+      capacity = pde_loc%pde_fnc(proc)%elasticity(pde_loc, layer, point)
+      call pde_loc%pde_fnc(proc)%dispersion(pde_loc, layer, point, tensor=tensor(1:D, 1:D))
+      reaction = pde_loc%pde_fnc(proc)%reaction(pde_loc, layer, point)
+      source = pde_loc%pde_fnc(proc)%zerord(pde_loc, layer, point)
       ! point sources: uniform density over the element (femtools/point_sources.f90)
       if (allocated(pde_loc%psrc_load)) source = source + pde_loc%psrc_load(el_id)/elements%areas(el_id)
       divq = 0
@@ -342,36 +377,106 @@ contains
 
       call supg_terms(q(1:D), capacity, tensor(1:D, 1:D), elements%ders(el_id, :, 1:D), base_fnc(:, l), &
                       dt, transient, reaction, source, supg_factor, temporal(1:n, 1:n), spatial(1:n, 1:n), &
-                      forcing(1:n), divq, divtensor(1:D))
+                      forcing(1:n), divq, divtensor(1:D), pde_loc%stab%steady_tau)
 
       if (use_shock) then
         if (has_old) then
           call shock_terms(q(1:D), capacity, elements%ders(el_id, :, 1:D), base_fnc(:, l), current(1:n), &
-                           elnode_prev, dt, transient, reaction, source, pde_loc%stab%shock_factor, &
+                           previous(1:n), dt, transient, reaction, source, pde_loc%stab%shock_factor, &
                            shock(1:n, 1:n), cap_old, divq, divtensor(1:D))
         else
           call shock_terms(q(1:D), capacity, elements%ders(el_id, :, 1:D), base_fnc(:, l), current(1:n), &
-                           elnode_prev, dt, transient, reaction, source, pde_loc%stab%shock_factor, &
+                           previous(1:n), dt, transient, reaction, source, pde_loc%stab%shock_factor, &
                            shock(1:n, 1:n))
         end if
         spatial(1:n, 1:n) = spatial(1:n, 1:n) + shock(1:n, 1:n)
       end if
 
       weight = gauss_points%weight(l)*elements%areas(el_id)/gauss_points%area
-      cap_mat = cap_mat + weight*temporal(1:n, 1:n)
-      stiff_mat = stiff_mat + weight*spatial(1:n, 1:n)
-      bside = bside + weight*forcing(1:n)
+      cap_mat(offset + 1:offset + n, offset + 1:offset + n) = cap_mat(offset + 1:offset + n, offset + 1:offset + n) &
+                                                              + weight*temporal(1:n, 1:n)
+
+      stiff_mat(offset + 1:offset + n, offset + 1:offset + n) = stiff_mat(offset + 1:offset + n, offset + 1:offset + n) &
+                                                                + weight*spatial(1:n, 1:n)
+
+      bside(offset + 1:offset + n) = bside(offset + 1:offset + n) + weight*forcing(1:n)
 
       if (transient) then
+
         if (has_old) then
-          bside = bside + weight*matmul(temporal(1:n, 1:n), elnode_prev)*cap_old/capacity
+
+          bside(offset + 1:offset + n) = bside(offset + 1:offset + n) &
+                                         + weight*matmul(temporal(1:n, 1:n), previous(1:n))*cap_old/capacity
+
         else
-          bside = bside + weight*matmul(temporal(1:n, 1:n), elnode_prev)
+
+          bside(offset + 1:offset + n) = bside(offset + 1:offset + n) + weight*matmul(temporal(1:n, 1:n), previous(1:n))
+
         end if
+
       end if
 
     end do
 
   end subroutine supg_shock_element
+
+
+  !> reads the stabilization settings of one process from an optional configuration file and,
+  !! if any stabilization is switched on, hooks supg_shock_element into the element assembly;
+  !! a model with convection calls it once, e.g. call stab_config(pde(adepos), "drutes.conf/ADE/stabilization.conf"),
+  !! a missing file keeps the plain Galerkin method; file format (comments start with #):
+  !! SUPG [y/n], SUPG factor, shock capturing [y/n], shock capturing factor,
+  !! optionally SUPG tau from the spatial scales only [y/n] (default n: tau includes the time scale 2/dt)
+  subroutine stab_config(pde_loc, filename)
+
+    use pde_objs
+    use readtools
+    use core_tools
+
+    !> pde object of the process to be stabilized
+    class(pde_str), intent(in out) :: pde_loc
+    !> configuration file of the stabilization
+    character(len=*), intent(in) :: filename
+
+    integer :: unit
+    integer :: ierr
+    logical :: exists
+
+    inquire(file=filename, exist=exists)
+
+    if (.not. exists) then
+      return
+    end if
+
+    open(newunit=unit, file=filename, action="read", status="old", iostat=ierr)
+
+    if (ierr /= 0) then
+      print *, "ERROR: unable to open ", trim(filename)
+      ERROR STOP
+    end if
+
+    call fileread(pde_loc%stab%supg, unit, errmsg="SUPG: y or n")
+
+    call fileread(pde_loc%stab%supg_factor, unit, ranges=(/0.0_rkind, huge(0.0_rkind)/), &
+                  errmsg="SUPG factor: a nonnegative real number")
+
+    call fileread(pde_loc%stab%shock, unit, errmsg="shock capturing: y or n")
+
+    call fileread(pde_loc%stab%shock_factor, unit, ranges=(/0.0_rkind, huge(0.0_rkind)/), &
+                  errmsg="shock capturing factor: a nonnegative real number")
+
+    call fileread(pde_loc%stab%steady_tau, unit, defaultval=.false.)
+
+    close(unit)
+
+    if (pde_loc%stab%supg .or. pde_loc%stab%shock) then
+
+      pde_loc%stabilize_element => supg_shock_element
+
+      call write_log("stabilization of the process", int1=int(pde_loc%order, ikind))
+
+    end if
+
+  end subroutine stab_config
 
 end module stabilization

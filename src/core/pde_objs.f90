@@ -143,6 +143,9 @@ module pde_objs
     !> residual-based shock capturing (crosswind artificial diffusion)
     logical :: shock = .false.
     real(kind=rkind) :: shock_factor = 1.0_rkind
+    !> SUPG tau from the spatial scales only (advection, diffusion, reaction), without the time scale 2/dt;
+    !! with the time scale tau vanishes for small time steps and the SUPG is effectively switched off
+    logical :: steady_tau = .false.
   end type stabilization_str
   
 
