@@ -37,6 +37,7 @@
 
 module ADE_solprops
   use typy
+  use qp_cache
 
   implicit none
 
@@ -98,6 +99,17 @@ module ADE_solprops
   !> lower limit of the water activity (the polynomial of Table 1 is valid up to the saturated NaCl solution, S ~ 6)
   real(kind=rkind), parameter, private :: awmin = 0.5_rkind
 
+  !> values in the Gauss points (qp_cache): the REevap constitutive functions evaluate the solution properties
+  !! several times per Gauss point, each time with the interpolation of c and T
+  type(qp_cache_str), private :: sp_cache
+
+  !> quantities of sp_cache: concentration, temperature, conductivity factor, osmotic efficiency (film model),
+  !! specific heat factor
+  integer(kind=ikind), parameter, private :: spq_c = 1, spq_t = 2, spq_kf = 3, spq_sigma = 4, spq_cp = 5
+
+  !> number of quantities of sp_cache
+  integer(kind=ikind), parameter, private :: spq_n = 5
+
   public :: sp_conc, sp_molality, sp_dmolality_dc
   public :: nob_aw, nob_daw_dc, nob_hosm, nob_dhosm_dc, nob_dhosm_dt
   public :: nob_visc, nob_kfactor, nob_gamma, nob_dgamma_dc
@@ -119,10 +131,20 @@ module ADE_solprops
       !> concentration [ADE units]
       real(kind=rkind) :: c
 
+      logical :: cached
+
 
       if (solute_ord > 0) then
 
+        if (qp_cache_get(sp_cache, spq_n, spq_c, quadpnt, c, cached)) RETURN
+
         c = max(pde(solute_ord)%getval(quadpnt), 0.0_rkind)
+
+        if (cached) then
+
+          call qp_cache_put(sp_cache, spq_c, quadpnt, c)
+
+        end if
 
       else
 
@@ -144,10 +166,20 @@ module ADE_solprops
       !> temperature [deg. C]
       real(kind=rkind) :: T
 
+      logical :: cached
+
 
       if (sp_heat_ord > 0) then
 
+        if (qp_cache_get(sp_cache, spq_n, spq_t, quadpnt, T, cached)) RETURN
+
         T = pde(sp_heat_ord)%getval(quadpnt)
+
+        if (cached) then
+
+          call qp_cache_put(sp_cache, spq_t, quadpnt, T)
+
+        end if
 
       else
 
@@ -340,6 +372,7 @@ module ADE_solprops
       real(kind=rkind) :: kf
 
       real(kind=rkind) :: mu0, mu
+      logical :: cached
 
 
       if (.not. noborio_on) then
@@ -350,11 +383,19 @@ module ADE_solprops
 
       end if
 
+      if (qp_cache_get(sp_cache, spq_n, spq_kf, quadpnt, kf, cached)) RETURN
+
       mu0 = nob_visc(25.0_rkind, 0.0_rkind)
 
       mu = nob_visc(sp_temp(quadpnt), sp_molality(sp_conc(quadpnt)))
 
       kf = max(1.0_rkind - nob_conv%gk*(1.0_rkind - mu0/mu), 0.0_rkind)
+
+      if (cached) then
+
+        call qp_cache_put(sp_cache, spq_kf, quadpnt, kf)
+
+      end if
 
     end function nob_kfactor
 
@@ -408,6 +449,7 @@ module ADE_solprops
       real(kind=rkind) :: sigma
 
       real(kind=rkind) :: theta, b
+      logical :: cached
 
 
       if (.not. noborio_on) then
@@ -424,6 +466,8 @@ module ADE_solprops
 
       else
 
+        if (qp_cache_get(sp_cache, spq_n, spq_sigma, quadpnt, sigma, cached)) RETURN
+
         theta = vangen(pde(1), layer, quadpnt)
 
         b = theta/(2.0_rkind*nobpar(layer)%rhob*nobpar(layer)%ssa)
@@ -435,6 +479,12 @@ module ADE_solprops
         else
 
           sigma = (nobpar(layer)%rs - nobpar(layer)%rw)/(b - nobpar(layer)%rw)
+
+        end if
+
+        if (cached) then
+
+          call qp_cache_put(sp_cache, spq_sigma, quadpnt, sigma)
 
         end if
 
@@ -512,6 +562,8 @@ module ADE_solprops
       !> C_pl / C_pw
       real(kind=rkind) :: f
 
+      logical :: cached
+
 
       if (.not. noborio_on) then
 
@@ -521,7 +573,15 @@ module ADE_solprops
 
       end if
 
+      if (qp_cache_get(sp_cache, spq_n, spq_cp, quadpnt, f, cached)) RETURN
+
       f = 0.730_rkind + 0.270_rkind*exp(-0.268_rkind*sp_molality(sp_conc(quadpnt)))
+
+      if (cached) then
+
+        call qp_cache_put(sp_cache, spq_cp, quadpnt, f)
+
+      end if
 
     end function nob_cpfactor
 
