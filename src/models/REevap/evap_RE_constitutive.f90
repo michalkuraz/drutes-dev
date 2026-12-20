@@ -15,12 +15,32 @@
 
 module evap_RE_constitutive
   use ADE_solprops
+  use qp_cache
   public :: REdiffhh, REdiffhT, REcapacityhh, REcapacityhT, darcy4liq, darcy4vap, totalflux, cond_vapour4h
   public :: REdiffhc, REcapacityhc, cond_vc, REbuoyancy
   private ::  drelhumiddh, drelhumiddT, drhosv_dT, invdrhol_dT, vapour_diff, cond_ht
               
   
   public :: dens_liquid, dens_satvap, relhumid, thetav, dthetav_dtemp, dthetav_dh, T2kelv
+  public :: evap_h, evap_temp, evap_thl
+  private :: evap_cl, evap_kl
+
+  !> values in the Gauss points (qp_cache): the cross terms of the coupled water, vapor and heat transport evaluate
+  !! the pressure head, the temperature, the retention curve, the relative humidity, ... many times for each
+  !! Gauss point, each time with the interpolation of the solution
+  type(qp_cache_str), private :: evap_cache
+
+  !> quantities of evap_cache: pressure head h, temperature T [deg. C], liquid water content, retention capacity,
+  !! relative hydraulic conductivity, relative humidity, saturated vapor density and its temperature derivative,
+  !! vapor diffusivity, isothermal and thermal vapor conductivities, derivatives of the vapor content with
+  !! respect to h and T, liquid flux (3 components) and vapor flux (3 components)
+  integer(kind=ikind), parameter, private :: evq_h = 1, evq_t = 2, evq_thl = 3, evq_cl = 4, evq_kr = 5
+  integer(kind=ikind), parameter, private :: evq_rh = 6, evq_rhosv = 7, evq_drhosv = 8, evq_dv = 9
+  integer(kind=ikind), parameter, private :: evq_kvh = 10, evq_kvt = 11, evq_dtvdh = 12, evq_dtvdt = 13
+  integer(kind=ikind), parameter, private :: evq_ql = 14, evq_qv = 17
+
+  !> number of quantities of evap_cache
+  integer(kind=ikind), parameter, private :: evq_n = 19
   
   contains
   
@@ -65,7 +85,7 @@ module evap_RE_constitutive
       D = drutes_config%dimen
       
       if (present(tensor)) then
-        call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
+        call evap_kl(layer, quadpnt, Klh(1:D, 1:D))
         call cond_vapour4h(layer, quadpnt, Kvh(1:D, 1:D))
         ! solution viscosity, Noborio et al. (1996) eq. [2] (factor 1 without the solute)
         tensor(1:D, 1:D) = nob_kfactor(quadpnt)*Klh(1:D, 1:D) + Kvh(1:D, 1:D)
@@ -149,7 +169,7 @@ module evap_RE_constitutive
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      val = vangen_elast(pde(re_ord),layer, quadpnt) + dthetav_dh(pde(re_ord),layer, quadpnt) 
+      val = evap_cl(layer, quadpnt) + dthetav_dh(pde(re_ord),layer, quadpnt) 
     end function REcapacityhh
     
     
@@ -213,14 +233,25 @@ module evap_RE_constitutive
       real(kind=rkind) :: val, tort, ths, theta, Da, D, T
       integer(kind=ikind) :: i
       type(integpnt_str) :: quadpnt
+      logical :: cached
       
-      quadpnt = quadpntin
-      quadpnt%preproc = .true.
+      if (.not. qp_cache_get(evap_cache, evq_n, evq_kvh, quadpntin, val, cached)) then
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))
+        quadpnt = quadpntin
+        quadpnt%preproc = .true.
+        
+        T = T2kelv(evap_temp(quadpnt))
 
-      val = vapour_diff(layer, quadpnt) / dens_liquid(quadpnt) * MolWat * gravity / (T*R_gas)*relhumid(quadpnt)*dens_satvap(quadpnt)
-      
+        val = vapour_diff(layer, quadpnt) / dens_liquid(quadpnt) * MolWat * gravity / (T*R_gas)*relhumid(quadpnt)* &
+              dens_satvap(quadpnt)
+        
+        if (cached) then
+        
+          call qp_cache_put(evap_cache, evq_kvh, quadpntin, val)
+          
+        end if
+        
+      end if
       
       Kvh = 0
 
@@ -257,13 +288,13 @@ module evap_RE_constitutive
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      T = pde(heat_ord)%getval(quadpnt)
+      T = evap_temp(quadpnt)
       
-      h = pde(re_ord)%getval(quadpnt)
+      h = evap_h(quadpnt)
       
       dgamma = -0.1425 - 4.76e-4*T
       
-      call mualem(pde(re_ord), layer, quadpnt, tensor=Klht)
+      call evap_kl(layer, quadpnt, Klht)
       
       if (noborio_on) then
       
@@ -301,23 +332,31 @@ module evap_RE_constitutive
       !>unsaturated non-thermal conductuvity of water vapor
       real(kind=rkind), dimension(:,:), intent(out) :: Klvt
       
-      real(kind=rkind) :: h, ths, theta, eta, val
+      real(kind=rkind) :: ths, theta, eta, val
       type(integpnt_str) :: quadpnt
       integer(kind=ikind) :: i
+      logical :: cached
       
-      quadpnt = quadpntin
-      quadpnt%preproc = .true.
+      if (.not. qp_cache_get(evap_cache, evq_n, evq_kvt, quadpntin, val, cached)) then
       
-      h = pde(re_ord)%getval(quadpnt)
-      
-      ths = vgset(layer)%ths
+        quadpnt = quadpntin
+        quadpnt%preproc = .true.
+        
+        ths = vgset(layer)%ths
 
-      theta = vangen(pde(re_ord), layer, quadpnt)
+        theta = evap_thl(layer, quadpnt)
+        
+        eta = 9.5 + 3*theta/ths - 8.5*exp(-((1+2.6/sqrt(fraction_clay)) * theta/ths)**4)
       
-      eta = 9.5 + 3*theta/ths - 8.5*exp(-((1+2.6/sqrt(fraction_clay)) * theta/ths)**4)
-    
-      val = vapour_diff(layer, quadpnt) / dens_liquid(quadpnt) * relhumid(quadpnt) * drhosv_dT(quadpnt) * eta      
-      
+        val = vapour_diff(layer, quadpnt) / dens_liquid(quadpnt) * relhumid(quadpnt) * drhosv_dT(quadpnt) * eta      
+        
+        if (cached) then
+        
+          call qp_cache_put(evap_cache, evq_kvt, quadpntin, val)
+          
+        end if
+        
+      end if
       
       Klvt = 0
       
@@ -359,7 +398,7 @@ module evap_RE_constitutive
       quadpnt%preproc = .true.
       
       theta_s = vgset(layer)%ths
-      theta = vangen(pde(re_ord), layer, quadpnt)
+      theta = evap_thl(layer, quadpnt)
       
       val = (theta_s - theta)*relhumid(quadpnt) * dens_satvap(quadpnt) / dens_liquid(quadpnt)
     
@@ -389,16 +428,25 @@ module evap_RE_constitutive
       
       real(kind=rkind) :: ths, theta
       type(integpnt_str) :: quadpnt
+      logical :: cached
+      
+      if (qp_cache_get(evap_cache, evq_n, evq_dtvdt, quadpntin, val, cached)) RETURN
       
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
       ths = vgset(layer)%ths
-      theta = vangen(pde(re_ord), layer, quadpnt)
+      theta = evap_thl(layer, quadpnt)
       
       val = (ths-theta)*(drelhumiddT(quadpnt)*dens_satvap(quadpnt)/dens_liquid(quadpnt) + &
             relhumid(quadpnt) * drhosv_dT(quadpnt)/dens_liquid(quadpnt) + &
             relhumid(quadpnt)*dens_satvap(quadpnt)*invdrhol_dT(quadpnt))
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_dtvdt, quadpntin, val)
+        
+      end if
             
     
     end function dthetav_dtemp
@@ -424,18 +472,27 @@ module evap_RE_constitutive
       
       real(kind=rkind) :: ths, theta, Cl
       type(integpnt_str) :: quadpnt
+      logical :: cached
+      
+      if (qp_cache_get(evap_cache, evq_n, evq_dtvdh, quadpntin, val, cached)) RETURN
       
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
       ths = vgset(layer)%ths
-      theta = vangen(pde(re_ord), layer, quadpnt)
-      Cl = vangen_elast(pde(re_ord), layer, quadpnt)
+      theta = evap_thl(layer, quadpnt)
+      Cl = evap_cl(layer, quadpnt)
       
       
       val = drelhumiddh(quadpnt)*ths*dens_satvap(quadpnt)/dens_liquid(quadpnt) - & 
               Cl*relhumid(quadpnt) * dens_satvap(quadpnt)/dens_liquid(quadpnt) - &
               drelhumiddh(quadpnt)*theta*dens_satvap(quadpnt)/dens_liquid(quadpnt) 
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_dtvdh, quadpntin, val)
+        
+      end if
             
     
     end function dthetav_dh
@@ -453,13 +510,22 @@ module evap_RE_constitutive
       real(kind=rkind) :: val
       
       real(kind=rkind) :: T
+      logical :: cached
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))
+      if (qp_cache_get(evap_cache, evq_n, evq_rhosv, quadpnt, val, cached)) RETURN
+      
+      T = T2kelv(evap_temp(quadpnt))
       
       if (T < 10.0) then
         val = 0
       else
         val = 1e-3 *(exp(31.3716 - (6014.79/T) - 7.92495e-3*T))/T
+      end if
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_rhosv, quadpnt, val)
+        
       end if
       
       
@@ -479,7 +545,7 @@ module evap_RE_constitutive
       
       real(kind=rkind) :: T
       
-      T = pde(heat_ord)%getval(quadpnt)
+      T = evap_temp(quadpnt)
       
       val = max(950.0_rkind, 1000 - 7.37e-3*(T - 3.98)**2 + 3.79e-5*(T - 3.98)**3)
     
@@ -510,13 +576,16 @@ module evap_RE_constitutive
       
       real(kind=rkind) :: h, T
       type(integpnt_str) :: quadpnt
+      logical :: cached
+      
+      if (qp_cache_get(evap_cache, evq_n, evq_rh, quadpntin, val, cached)) RETURN
       
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))
+      T = T2kelv(evap_temp(quadpnt))
       
-      h = pde(re_ord)%getval(quadpnt)
+      h = evap_h(quadpnt)
       
       if (h >= 0) then
         val = 1
@@ -526,6 +595,12 @@ module evap_RE_constitutive
       
       ! relative humidity in equilibrium with the soil solution h_m h_pi, Noborio et al. (1996) eq. [9]
       val = val*nob_aw(quadpnt)
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_rh, quadpntin, val)
+        
+      end if
       
     end function relhumid
     
@@ -547,9 +622,9 @@ module evap_RE_constitutive
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))
+      T = T2kelv(evap_temp(quadpnt))
       
-      h = pde(re_ord)%getval(quadpnt)
+      h = evap_h(quadpnt)
       
       if (h < 0) then
         val = MolWat*gravity/(R_gas*T)*relhumid(quadpnt)
@@ -578,9 +653,9 @@ module evap_RE_constitutive
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))
+      T = T2kelv(evap_temp(quadpnt))
       
-      h = pde(re_ord)%getval(quadpnt)
+      h = evap_h(quadpnt)
       
       if (h < 0) then
         val = MolWat * gravity *h /(R_gas*T*T)*relhumid(quadpnt)
@@ -603,8 +678,11 @@ module evap_RE_constitutive
       real(kind=rkind) :: val
       
       real(kind=rkind) ::  T   
+      logical :: cached
+      
+      if (qp_cache_get(evap_cache, evq_n, evq_drhosv, quadpnt, val, cached)) RETURN
      
-      T = pde(heat_ord)%getval(quadpnt)        
+      T = evap_temp(quadpnt)        
     
 	  if (T > 0) then
 		val = -((317.0*T*T+40000.0*T-240591600.0_rkind)*exp(-(317.0*T)/40000.0-601479.0/(100.0*T)+78429.0/2500.0))& 
@@ -612,6 +690,12 @@ module evap_RE_constitutive
 	  else
 		val = 0
 	  end if
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_drhosv, quadpnt, val)
+        
+      end if
       
     end function drhosv_dT
     
@@ -631,7 +715,7 @@ module evap_RE_constitutive
       real(kind=rkind) ::  x, a,b,c,r   
       
       
-      x = pde(heat_ord)%getval(quadpnt)
+      x = evap_temp(quadpnt)
       a=1000.0
       b=7.37e-3
       c=3.79e-5
@@ -664,19 +748,28 @@ module evap_RE_constitutive
       !> Water content,Volumetric air content,
       real(kind=rkind) :: theta_l, theta_air, Da, tort, T
       type(integpnt_str) :: quadpnt
+      logical :: cached
+      
+      if (qp_cache_get(evap_cache, evq_n, evq_dv, quadpntin, val, cached)) RETURN
       
       quadpnt = quadpntin
       quadpnt%preproc = .true.
       
-      T = T2kelv(pde(heat_ord)%getval(quadpnt))    
+      T = T2kelv(evap_temp(quadpnt))    
   
-      theta_air = vgset(layer)%Ths - vangen(pde(re_ord), layer, quadpnt)
+      theta_air = vgset(layer)%Ths - evap_thl(layer, quadpnt)
       
       tort = ((theta_air)**(7.0/3.0))/ (vgset(layer)%Ths**2)
       
       Da = 2.12e-5*(T/273.15)**2
       
       val = tort*theta_air*Da
+      
+      if (cached) then
+      
+        call qp_cache_put(evap_cache, evq_dv, quadpntin, val)
+        
+      end if
 
     end function vapour_diff
     
@@ -781,6 +874,7 @@ module evap_RE_constitutive
       !> Temperature gradient
       real(kind=rkind), dimension(:), allocatable, save :: gradT, gradH, gradc
       type(integpnt_str) :: quadpnt
+      logical :: cached
       
       if (.not. present(quadpntin)) then
         print *, "ERROR: use quadpnt only"
@@ -788,56 +882,67 @@ module evap_RE_constitutive
         ERROR STOP
       end if
       
-      quadpnt = quadpntin
-
-      call pde(heat_ord)%getgrad(quadpnt, gradT)
-      
-      call pde(re_ord)%getgrad(quadpnt, gradH)
-      
-      quadpnt%preproc = .true.
-
-      
-!      if (quadpnt%type_pnt==obpt) then
-!        print *, gradH
-!        call wait()
-!      end if
-
       D = drutes_config%dimen
       
-!      if (drutes_config%dimen == 1) then
-!        gradH(D) = gradH(D) + cos(vgset(layer)%anisoangle(1))
-!      else
-!        gradH(D) = gradH(D) + 1
-!      end if
+      ! the flux is evaluated for the convection of the heat and of the solute, and for the total flux
+      if (.not. qp_cache_get(evap_cache, evq_n, evq_ql, quadpntin, vct(1:D), cached)) then
       
-      call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
+        quadpnt = quadpntin
+
+        call pde(heat_ord)%getgrad(quadpnt, gradT)
       
-      Klh(1:D, 1:D) = nob_kfactor(quadpnt)*Klh(1:D, 1:D)
+        call pde(re_ord)%getgrad(quadpnt, gradH)
       
-      call cond_ht(layer, quadpnt, KlT(1:D,1:D)) 
+        quadpnt%preproc = .true.
+
       
-      vct(1:D) = matmul(-Klh(1:D, 1:D), gradH) + matmul(-KlT(1:D,1:D), gradT(1:D))
+!        if (quadpnt%type_pnt==obpt) then
+!          print *, gradH
+!          call wait()
+!        end if
+
       
-      if (solute_ord > 0) then
+!        if (drutes_config%dimen == 1) then
+!          gradH(D) = gradH(D) + cos(vgset(layer)%anisoangle(1))
+!        else
+!          gradH(D) = gradH(D) + 1
+!        end if
       
-        call pde(solute_ord)%getgrad(quadpntin, gradc)
+        call evap_kl(layer, quadpnt, Klh(1:D, 1:D))
+      
+        Klh(1:D, 1:D) = nob_kfactor(quadpnt)*Klh(1:D, 1:D)
+      
+        call cond_ht(layer, quadpnt, KlT(1:D,1:D)) 
+      
+        vct(1:D) = matmul(-Klh(1:D, 1:D), gradH) + matmul(-KlT(1:D,1:D), gradT(1:D))
+      
+        if (solute_ord > 0) then
+      
+          call pde(solute_ord)%getgrad(quadpntin, gradc)
         
-        ! osmotic and surface tension flux -K_cl grad c, Noborio et al. (1996) eq. [6]
-        if (noborio_on) then
+          ! osmotic and surface tension flux -K_cl grad c, Noborio et al. (1996) eq. [6]
+          if (noborio_on) then
         
-          vct(1:D) = vct(1:D) - nob_klc_factor(layer, quadpnt)*matmul(Klh(1:D, 1:D), gradc(1:D))
+            vct(1:D) = vct(1:D) - nob_klc_factor(layer, quadpnt)*matmul(Klh(1:D, 1:D), gradc(1:D))
           
+          end if
+        
+          ! buoyancy of the saline water -K eta c e_z (Boussinesq approximation)
+          if (density_on) then
+        
+            vct(1:D) = vct(1:D) - dens_eta*sp_conc(quadpnt)*Klh(1:D, D)*vert_cos(layer)
+          
+          end if
+        
         end if
         
-        ! buoyancy of the saline water -K eta c e_z (Boussinesq approximation)
-        if (density_on) then
+        if (cached) then
         
-          vct(1:D) = vct(1:D) - dens_eta*sp_conc(quadpnt)*Klh(1:D, D)*vert_cos(layer)
+          call qp_cache_put(evap_cache, evq_ql, quadpntin, vct(1:D))
           
         end if
         
       end if
-       
       
       if (present(flux_length)) then      
         flux_length = norm2(vct(1:D))
@@ -888,6 +993,7 @@ module evap_RE_constitutive
       real(kind=rkind), dimension(3) :: vct
       real(kind=rkind), dimension(:), allocatable, save :: gradc
       type(integpnt_str) :: quadpnt
+      logical :: cached
 
 
       
@@ -897,39 +1003,49 @@ module evap_RE_constitutive
         ERROR stop
       end if
       
-      quadpnt = quadpntin
-    
-      call pde(heat_ord)%getgrad(quadpnt, gradT)
-
-      call pde(re_ord)%getgrad(quadpnt, gradh)
-      
-      
       D = drutes_config%dimen
-      quadpnt%preproc = .true.
       
-      if (drutes_config%dimen == 1) then
-        gradh(D) = gradh(D) - cos(vgset(layer)%anisoangle(1))
-      else
-        gradh(D) = gradh(D) - 1
-      end if
+      if (.not. qp_cache_get(evap_cache, evq_n, evq_qv, quadpntin, vct(1:D), cached)) then
       
-      call cond_vapour4h(layer, quadpnt, Kvh(1:D, 1:D))
-      call cond_vt(layer, quadpnt, KvT(1:D, 1:D))
+        quadpnt = quadpntin
+    
+        call pde(heat_ord)%getgrad(quadpnt, gradT)
+
+        call pde(re_ord)%getgrad(quadpnt, gradh)
+      
+      
+        quadpnt%preproc = .true.
+      
+        if (drutes_config%dimen == 1) then
+          gradh(D) = gradh(D) - cos(vgset(layer)%anisoangle(1))
+        else
+          gradh(D) = gradh(D) - 1
+        end if
+      
+        call cond_vapour4h(layer, quadpnt, Kvh(1:D, 1:D))
+        call cond_vt(layer, quadpnt, KvT(1:D, 1:D))
       
 
       
       
-      vct(1:D) =  matmul(-Kvh(1:D,1:D), gradh(1:D)) + matmul(-KvT(1:D,1:D), gradT(1:D))
+        vct(1:D) =  matmul(-Kvh(1:D,1:D), gradh(1:D)) + matmul(-KvT(1:D,1:D), gradT(1:D))
       
-      ! vapor flux driven by the concentration gradient -K_cv grad c, Noborio et al. (1996) eq. [13]
-      if (noborio_on) then
+        ! vapor flux driven by the concentration gradient -K_cv grad c, Noborio et al. (1996) eq. [13]
+        if (noborio_on) then
       
-        call pde(solute_ord)%getgrad(quadpntin, gradc)
+          call pde(solute_ord)%getgrad(quadpntin, gradc)
         
-        vct(1:D) = vct(1:D) - cond_vc(layer, quadpnt)*gradc(1:D)
+          vct(1:D) = vct(1:D) - cond_vc(layer, quadpnt)*gradc(1:D)
+        
+        end if
+        
+        if (cached) then
+        
+          call qp_cache_put(evap_cache, evq_qv, quadpntin, vct(1:D))
+          
+        end if
         
       end if
-      
       
        if (present(flux_length)) then
          flux_length = norm2(vct(1:D))
@@ -1059,7 +1175,7 @@ module evap_RE_constitutive
 
       D = drutes_config%dimen
 
-      call mualem(pde(re_ord), layer, quadpnt, tensor=Klh(1:D, 1:D))
+      call evap_kl(layer, quadpnt, Klh(1:D, 1:D))
 
       Klh(1:D, 1:D) = nob_kfactor(quadpnt)*nob_klc_factor(layer, quadpnt)*Klh(1:D, 1:D)
 
@@ -1113,7 +1229,7 @@ module evap_RE_constitutive
 
       quadpnt%preproc = .true.
 
-      val = (vgset(layer)%ths - vangen(pde(re_ord), layer, quadpnt))*dens_satvap(quadpnt)/dens_liquid(quadpnt)* &
+      val = (vgset(layer)%ths - evap_thl(layer, quadpnt))*dens_satvap(quadpnt)/dens_liquid(quadpnt)* &
             relhumid(quadpnt)/nob_aw(quadpnt)*nob_daw_dc(quadpnt)
 
     end function REcapacityhc
@@ -1173,6 +1289,171 @@ module evap_RE_constitutive
       end if
 
     end subroutine REbuoyancy
+
+
+    !> pressure head h [m] in quadpnt (the solution of REevap is the total head), cached in the Gauss points
+    function evap_h(quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use evapglob
+
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: pressure head [m]
+      real(kind=rkind) :: val
+
+      type(integpnt_str) :: quadpnt_loc
+      logical :: cached
+
+
+      if (qp_cache_get(evap_cache, evq_n, evq_h, quadpnt, val, cached)) RETURN
+
+      quadpnt_loc = quadpnt
+
+      quadpnt_loc%preproc = .true.
+
+      val = pde(re_ord)%getval(quadpnt_loc)
+
+      if (cached) then
+
+        call qp_cache_put(evap_cache, evq_h, quadpnt, val)
+
+      end if
+
+    end function evap_h
+
+
+    !> temperature [deg. C] in quadpnt, cached in the Gauss points
+    function evap_temp(quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use evapglob
+
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: temperature [deg. C]
+      real(kind=rkind) :: val
+
+      logical :: cached
+
+
+      if (qp_cache_get(evap_cache, evq_n, evq_t, quadpnt, val, cached)) RETURN
+
+      val = pde(heat_ord)%getval(quadpnt)
+
+      if (cached) then
+
+        call qp_cache_put(evap_cache, evq_t, quadpnt, val)
+
+      end if
+
+    end function evap_temp
+
+
+    !> liquid water content theta_l = theta(h) [-] in quadpnt, cached in the Gauss points
+    function evap_thl(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use evapglob
+
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: liquid water content [-]
+      real(kind=rkind) :: val
+
+      logical :: cached
+
+
+      if (qp_cache_get(evap_cache, evq_n, evq_thl, quadpnt, val, cached)) RETURN
+
+      val = vangen(pde(re_ord), layer, quadpnt)
+
+      if (cached) then
+
+        call qp_cache_put(evap_cache, evq_thl, quadpnt, val)
+
+      end if
+
+    end function evap_thl
+
+
+    !> retention capacity of the liquid water C(h) [m^-1] (with the specific storage) in quadpnt, cached in the
+    !! Gauss points
+    function evap_cl(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use evapglob
+
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value: retention capacity [m^-1]
+      real(kind=rkind) :: val
+
+      logical :: cached
+
+
+      if (qp_cache_get(evap_cache, evq_n, evq_cl, quadpnt, val, cached)) RETURN
+
+      val = vangen_elast(pde(re_ord), layer, quadpnt)
+
+      if (cached) then
+
+        call qp_cache_put(evap_cache, evq_cl, quadpnt, val)
+
+      end if
+
+    end function evap_cl
+
+
+    !> unsaturated hydraulic conductivity tensor of the liquid water K_r(h) K_s in quadpnt (Mualem), the relative
+    !! conductivity K_r is cached in the Gauss points
+    subroutine evap_kl(layer, quadpnt, tensor)
+      use typy
+      use global_objs
+      use pde_objs
+      use re_constitutive
+      use re_globals
+      use evapglob
+
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> second order tensor of the hydraulic conductivity, dimension (D, D)
+      real(kind=rkind), dimension(:,:), intent(out) :: tensor
+
+      real(kind=rkind) :: kr
+      logical :: cached, found
+
+
+      found = qp_cache_get(evap_cache, evq_n, evq_kr, quadpnt, kr, cached)
+
+      if (.not. found) then
+
+        call mualem(pde(re_ord), layer, quadpnt, scalar = kr)
+
+        if (cached) then
+
+          call qp_cache_put(evap_cache, evq_kr, quadpnt, kr)
+
+        end if
+
+      end if
+
+      ! the same product as in re_constitutive::mualem
+      tensor = kr*vgset(layer)%Ks
+
+    end subroutine evap_kl
 
 
 end module evap_RE_constitutive

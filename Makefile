@@ -96,7 +96,7 @@ $(BINDIR)/drutes: $(OBJDIR)/main.o $(ALL_objs) | $(BINDIR)
 	$(FC) $(FFLAGS) -o $@ $(OBJDIR)/main.o $(ALL_objs) $(NETCDF_FLIBS)
 
 #----------------objects definitions-------------------------------
-CORE_obj := $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o $(OBJDIR)/globals1D.o $(OBJDIR)/globals2D.o  $(OBJDIR)/debug_tools.o $(OBJDIR)/core_tools.o $(OBJDIR)/pde_objs.o $(OBJDIR)/dummy_procs.o $(OBJDIR)/global4solver.o
+CORE_obj := $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o $(OBJDIR)/globals1D.o $(OBJDIR)/globals2D.o  $(OBJDIR)/debug_tools.o $(OBJDIR)/core_tools.o $(OBJDIR)/pde_objs.o $(OBJDIR)/dummy_procs.o $(OBJDIR)/global4solver.o $(OBJDIR)/qp_cache.o
 POINTERMAN_obj := $(OBJDIR)/manage_pointers.o
 RE_obj := $(OBJDIR)/re_constitutive.o $(OBJDIR)/re_reader.o $(OBJDIR)/re_globals.o $(OBJDIR)/re_total.o $(OBJDIR)/re_pointers.o $(OBJDIR)/re_analytical.o $(OBJDIR)/re_evap_methods.o
 MATHTOOLS_obj :=  $(OBJDIR)/linalg.o $(OBJDIR)/integral.o $(OBJDIR)/solver_interfaces.o $(OBJDIR)/simplelinalg.o $(OBJDIR)/gmres_solver.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/krylov_precond.o
@@ -162,6 +162,9 @@ $(OBJDIR)/dummy_procs.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/glob
 
 $(OBJDIR)/debug_tools.o: $(OBJDIR)/typy.o $(OBJDIR)/core_tools.o $(OBJDIR)/csrmatrix.o src/core/debug_tools.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/core/debug_tools.f90 -o $@
+
+$(OBJDIR)/qp_cache.o: $(OBJDIR)/typy.o $(OBJDIR)/global_objs.o $(OBJDIR)/globals.o $(OBJDIR)/pde_objs.o src/core/qp_cache.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+	$(FC) $(FFLAGS) -c src/core/qp_cache.f90 -o $@
 
 #---------end CORE_obj------------------------------
 

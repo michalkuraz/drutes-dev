@@ -64,7 +64,7 @@ module evap_heat_constitutive
       quadpnt%preproc = .true.
 
       
-      theta = vangen(pde(re_ord), layer, quadpnt)
+      theta = evap_thl(layer, quadpnt)
       
       call cond_vt(layer, quadpnt, Klvt)
       
@@ -116,7 +116,7 @@ module evap_heat_constitutive
       quadpnt%preproc = .true.
 
       ths = vgset(layer)%ths
-      theta = vangen(pde(re_ord), layer, quadpnt)
+      theta = evap_thl(layer, quadpnt)
       theta_v = thetav(pde(re_ord), layer, quadpnt) 
       
       val = heatpar(layer)%C*(1-ths) + water_cap(quadpnt)*theta + vapour_cap(quadpnt)*(ths-theta) + &
@@ -201,7 +201,7 @@ module evap_heat_constitutive
       
       call cond_vt(layer, quadpnt, Klvt(1:D, 1:D))
       
-      flux_loc(1:D) = -matmul(cond(1:D, 1:D), gradT) +  qconvect(1:D)*pde(heat_ord)%getval(quadpnt)  &
+      flux_loc(1:D) = -matmul(cond(1:D, 1:D), gradT) +  qconvect(1:D)*evap_temp(quadpnt)  &
                 - latentheat(quadpnt)*dens_liquid(quadpnt)*matmul(Kvh(1:D, 1:D),gradh)
       
       if (present(flux)) then
@@ -389,11 +389,12 @@ module evap_heat_constitutive
       use global_objs
       use evapglob
       use pde_objs
+      use evap_RE_constitutive
       
       type(integpnt_str), intent(in) :: quadpnt
       real(kind=rkind) :: val
       
-      val = 2.501e6 - 2369.2*pde(heat_ord)%getval(quadpnt)
+      val = 2.501e6 - 2369.2*evap_temp(quadpnt)
     
     end function latentheat
 
