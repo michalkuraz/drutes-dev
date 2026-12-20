@@ -988,18 +988,37 @@ module freeze_fnc
       integer(kind=ikind) :: i, edge_id, j
       real(kind=rkind), dimension(3) :: gravflux, bcflux
       real(kind=rkind) :: bcval, h, theta_l
+      !> temperature of the node at the previous time level [deg C]
+      real(kind=rkind) :: tprev
       real(kind = rkind), save :: cumfilt
       integer :: i1, D
       type(integpnt_str) :: quadpnt
       integer(kind=ikind) :: layer
-      integer(kind = ikind) :: code_tmp = 2
-      logical, save:: switch = .false.
+      !> saturation switch of each node: .true. after the node reached h >= 0 (the condition is then the prescribed
+      !! pressure head, code 4) until the conductivity exceeds the infiltration flux again (code 2), the state is kept
+      !! per node, a single shared switch flipped the condition of all the boundary nodes at once; the switch is decided
+      !! from the previous time level (column 1), so the type of the condition stays fixed within the nonlinear
+      !! iterations of a time step; a frozen node (T <= 0 at the previous time level) keeps the flux condition: the
+      !! conductivity of the frozen soil is below the melt flux, the switch would replace the perched water (h > 0) by
+      !! h = 0 in one step and the coupled water, heat and ice iteration diverges
+      logical, dimension(:), allocatable, save :: switch
+      !> node of the boundary condition
+      integer(kind=ikind) :: nd
       real(kind=rkind), dimension(3) :: xyz
       !> elevation of the boundary node [m]
       real(kind=rkind) :: elev
       !> node point for the elevation (total head and pressure head)
       type(integpnt_str) :: quadpnt_el
+      !> node point at the previous time level (column 1) for the switch decision
+      type(integpnt_str) :: quadpnt_prev
       D = drutes_config%dimen
+
+      if (.not. allocated(switch)) then
+        allocate(switch(nodes%kolik))
+        switch = .false.
+      end if
+
+      nd = elements%data(el_id, node_order)
 
 
 
@@ -1014,69 +1033,72 @@ module freeze_fnc
         quadpnt_el%preproc = .true.
         elev = elev - pde(wat)%getval(quadpnt_el)
         quadpnt%preproc=.true.
-        h = pde(wat)%getval(quadpnt)
-        if(h .GE. epsilon(h) .and. .not. switch) then
-          switch = .true.
+        quadpnt_prev = quadpnt
+        quadpnt_prev%column = 1
+        h = pde(wat)%getval(quadpnt_prev)
+        tprev = pde(heat_proc)%getval(quadpnt_prev)
+        if(h .GE. epsilon(h) .and. .not. switch(nd)) then
+          switch(nd) = .true.
+        end if
+
+        if (tprev <= 0.0_rkind) then
+          switch(nd) = .false.
         end if
         edge_id = nodes%edge(elements%data(el_id, node_order))
         if (pde_loc%bc(edge_id)%file) then
           j = bc_series_record(pde_loc%bc(edge_id), time)
 
-          if(switch) then
+          if(switch(nd)) then
             layer = elements%material(el_id)
-            call  diffhh(pde_loc, layer, quadpnt, tensor = Klh(1:D,1:D))
+            call  diffhh(pde_loc, layer, quadpnt_prev, tensor = Klh(1:D,1:D))
             if(Klh(1,1) >   pde_loc%bc(edge_id)%series(j,2)) then
               bcval = pde_loc%bc(edge_id)%series(j,2)
-              switch = .false.
-              code_tmp = 2
+              switch(nd) = .false.
             else
               select case (frz_model)
                 case(frz_lte)
                   bcval = elev
-                  code_tmp = 4
                 case(frz_icene)
                   theta_l = thetas(pde(wat), layer, quadpnt)
                   theta_l = theta_l - pde(ice)%getval(quadpnt)
                   bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
-                  code_tmp = 4
               end select
             end if
           else
             bcval = pde_loc%bc(edge_id)%series(j,2)
-            code_tmp = 2
           end if
           value = bcval
         else
 
-          if(switch) then
+          if(switch(nd)) then
             layer = elements%material(el_id)
-            call  diffhh(pde_loc, layer, quadpnt, tensor = Klh(1:D,1:D))
+            call  diffhh(pde_loc, layer, quadpnt_prev, tensor = Klh(1:D,1:D))
             if(Klh(1,1) >   pde_loc%bc(edge_id)%value) then
               bcval = pde_loc%bc(edge_id)%value
-              switch = .false.
-              code_tmp = 2
+              switch(nd) = .false.
             else
               select case (frz_model)
                 case(frz_lte)
                   bcval = elev
-                  code_tmp = 4
                 case(frz_icene)
                   theta_l = thetas(pde(wat), layer, quadpnt)
                   theta_l = theta_l - pde(ice)%getval(quadpnt)
                   bcval = inverse_vangen_fr(pde(wat), layer, x = (/theta_l/)) + elev
-                  code_tmp = 4
               end select
             end if
           else
             bcval = pde_loc%bc(edge_id)%value
-            code_tmp = 2
           end if
           value = bcval
         end if
       end if
       
       if (present(code)) then
-        code = code_tmp
+        if (switch(nd)) then
+          code = 4
+        else
+          code = 2
+        end if
       end if
 
     end subroutine infiltration_bc
