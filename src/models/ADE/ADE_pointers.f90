@@ -37,6 +37,9 @@ module ADE_pointers
       use core_tools
       use globals
       
+      use freeze_globs, only: frz_name
+      use freeze_pointers, only: freeze_processes
+      
       integer(kind=ikind), intent(out) :: processes
       integer :: adeconf, ierr
       real(kind=rkind), dimension(:), allocatable :: tmp_array
@@ -45,6 +48,8 @@ module ADE_pointers
       character(len=6) :: flowch
       character(len=256) :: line
       real(kind=rkind), dimension(2) :: dens
+      !> number of the equations of the freeze model
+      integer(kind=ikind) :: nflow
       
       D = drutes_config%dimen
       
@@ -56,9 +61,10 @@ module ADE_pointers
       end if
 
       ! coupling with the water flow: n (convection in this file), y or RE (Richards equation), REevap (Richards
-      ! equation with vapor, heat transport and evaporation, Noborio et al. (1996) solute effects)
-      call fileread(flowch, adeconf, options=(/"n     ", "y     ", "RE    ", "REevap"/), &
-           errmsg="ADE.conf: coupling with the water flow, allowed values n, y (= RE), RE, REevap")
+      ! equation with vapor, heat transport and evaporation, Noborio et al. (1996) solute effects), freeze or LTNE
+      ! (water and heat flow in a freezing soil, drutes.conf/freeze/)
+      call fileread(flowch, adeconf, options=(/"n     ", "y     ", "RE    ", "REevap", "freeze", "LTNE  "/), &
+           errmsg="ADE.conf: coupling with the water flow, allowed values n, y (= RE), RE, REevap, freeze, LTNE")
 
       select case(cut(flowch))
 
@@ -76,6 +82,10 @@ module ADE_pointers
 
           ! the readers of the Richards and heat equations take the atmospheric data from drutes.conf/evaporation/
           with_evaporation = .true.
+
+        case("freeze", "LTNE")
+
+          ade_flow = cut(flowch)
 
       end select
 
@@ -134,6 +144,12 @@ module ADE_pointers
 
         end if
 
+        if (ade_flow == "freeze" .or. ade_flow == "LTNE") then
+
+          call file_error(adeconf, "ADE.conf: the density dependent flow is not implemented for the freezing soil")
+
+        end if
+
         call fileread(dens, adeconf, checklen=.true., &
              errmsg="ADE.conf: density dependent flow, define eta [1/concentration unit] and c_sea, the concentration &
              &of the saline water at the hydrostatic saline boundary of the Richards equation (type 11)")
@@ -159,6 +175,16 @@ module ADE_pointers
           ! water and heat
           processes = processes + 2
 
+        case("freeze", "LTNE")
+
+          ! water and heat (freeze), water, heat of the liquid and heat of the solid (LTNE), the freeze model
+          ! sets the process numbers wat, heat_proc and heat_solid (freeze_read::read_frrate)
+          frz_name = ade_flow
+
+          call freeze_processes(nflow)
+
+          processes = processes + nflow
+
       end select
       
       
@@ -183,6 +209,11 @@ module ADE_pointers
       use evap_RE_constitutive
       use evap_heat_constitutive
       use dummy_procs, only: dummy_vector
+      use freeze_globs, only: wat, heat_proc, freeze_par, frz_salt_ord, frz_tfsalt, frz_dtfsalt_dc
+      use freeze_pointers, only: frz_pointers
+      use freeze_fnc, only: all_fluxes, capacityhc, capacityTc, diffhc, diffTc
+      use freeze_helper, only: thetal
+      use ADE_frzsalt
       
       integer(kind=ikind) :: i
       real(kind=rkind) :: r
@@ -196,6 +227,14 @@ module ADE_pointers
         case("REevap")
 
           adepos = 3
+
+        case("freeze")
+
+          adepos = 3
+
+        case("LTNE")
+
+          adepos = 4
 
         case default
 
@@ -254,6 +293,72 @@ module ADE_pointers
           ! water (process 1) and heat (process 2) with evaporation, the solute in the liquid is process 3
           call REevap_linker()
 
+        case("freeze", "LTNE")
+
+          ! water and heat flow in a freezing soil (processes 1 - 2, LTNE 1 - 3), the solute is the next process
+          call frz_pointers()
+
+          ! the solute moves with the liquid water in the unfrozen water content
+          ade_liqflux => all_fluxes
+
+          ade_thetafnc => thetal
+
+          ade_watpos = wat
+
+          allocate(ade_ths(ubound(freeze_par,1)))
+
+          ade_ths = freeze_par(:)%ths
+
+          ! conservative form solved after the water and heat flow (staged): the freezing water leaves the solute
+          ! in the liquid, d(theta_l c)/dt = theta_l^n dc/dt + c (theta_l - theta_l^n)/dt, theta_l known
+          ade_conservative = .true.
+
+          pde(adepos)%pde_fnc(adepos)%convection => dummy_vector
+
+          pde(adepos)%pde_fnc(adepos)%cons_convect => ADE_convection
+
+          pde(adepos)%pde_fnc(adepos)%elasticity => ADE_tder_cons
+
+          pde(adepos)%pde_fnc(adepos)%reaction => ADE_reaction_cons
+          
+          ! freezing point depression by the solute, drutes.conf/ADE/freeze_solute.conf
+          call frzsalt_read()
+          
+          if (frzsalt_mode > 0) then
+          
+            ! the freezing temperature T_f(c) enters h_l, theta_l, theta_i and the latent heat: the water flow gets
+            ! the capacity d(theta_l + rho_i/rho_l theta_i)/dc and the liquid flux the term -K dh_l/dc grad c,
+            ! the heat equation the capacity dE/dc and the advection of the sensible heat by this flux;
+            ! d(theta_l c)/dt of the transport stays exact with theta_l of the current Picard iterate
+            call frzsalt_set(adepos)
+            
+            frz_salt_ord = adepos
+            
+            frz_tfsalt => frzsalt_tf
+            
+            frz_dtfsalt_dc => frzsalt_dtf_dc
+            
+            pde(wat)%pde_fnc(adepos)%elasticity => capacityhc
+            
+            pde(wat)%pde_fnc(adepos)%dispersion => diffhc
+            
+            pde(heat_proc)%pde_fnc(adepos)%elasticity => capacityTc
+            
+            pde(heat_proc)%pde_fnc(adepos)%dispersion => diffTc
+            
+            ! the storage theta_l c linearized in h_w, T and c (see ADE_frzsalt), the remainder in the zero order term
+            pde(adepos)%pde_fnc(adepos)%elasticity => frzade_cap_cc
+            
+            pde(adepos)%pde_fnc(wat)%elasticity => frzade_cap_ch
+            
+            pde(adepos)%pde_fnc(heat_proc)%elasticity => frzade_cap_ct
+            
+            pde(adepos)%pde_fnc(adepos)%reaction => ADE_reaction
+            
+            pde(adepos)%pde_fnc(adepos)%zerord => frzade_zerord
+            
+          end if
+
       end select
 
       if (use_richards) then
@@ -310,6 +415,9 @@ module ADE_pointers
 
       do i=lbound(pde(1)%bc,1), ubound(pde(1)%bc,1)
 
+        ! the saline boundary of the Richards equation (RE and REevap, the water flow is process 1)
+        if (ade_flow /= "RE" .and. ade_flow /= "REevap") EXIT
+
         if (pde(1)%bc(i)%code == re_saline_code) then
 
           if (.not. density_on) then
@@ -333,21 +441,23 @@ module ADE_pointers
       end if 
 
 
-      if (ade_flow == "REevap" .or. density_on) then
+      if (ade_flow == "REevap" .or. density_on .or. frzsalt_mode > 0) then
 
-        ! two way coupling (Noborio et al. (1996) solute effects or the density dependent flow): the water flow,
-        ! heat and solute transport are solved together (monolithic Picard iteration)
+        ! two way coupling (Noborio et al. (1996) solute effects, the density dependent flow or the freezing point
+        ! depression by the solute): the water flow, heat and solute transport are solved together (monolithic
+        ! Picard iteration)
         pde_common%nonlinear = .true.
 
       else if (use_richards) then
 
-        ! one way coupling: the Richards equation is solved first (stage 1), then the transport on the
-        ! converged flow field (stage 2, solute in liquid and the kinetic sorption processes)
+        ! one way coupling: the Richards equation (freeze: water and heat) is solved first (stage 1), then the
+        ! transport on the converged flow field (stage 2, solute in liquid and the kinetic sorption processes)
         allocate(pde_common%stage(ubound(pde,1)))
 
         pde_common%stage = 2
 
-        pde_common%stage(1) = 1
+        ! the flow equations (RE: 1, freeze: water and heat, LTNE: water, heat of the liquid and of the solid)
+        pde_common%stage(1:adepos-1) = 1
 
         allocate(pde_common%stage_nonlinear(2))
 

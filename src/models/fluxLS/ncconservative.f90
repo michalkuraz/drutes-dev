@@ -70,7 +70,8 @@ contains
 
     end if
 
-    if (drutes_config%dimen /= 2 .or. drutes_config%it_method /= 0 .or. .not. LSbank_noflow) then
+    if (drutes_config%dimen /= 2 .or. (drutes_config%it_method == 1 .or. drutes_config%it_method == 2) .or. &
+        .not. LSbank_noflow) then
 
       error stop 'ADEnc conservative/audit requires 2D standard Picard and no-flow active banks'
 

@@ -35,7 +35,7 @@ module freeze_read
       use readtools
       use freeze_globs
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           wat = 1
           heat_proc = 2
@@ -71,7 +71,7 @@ module freeze_read
       character(len=4096) :: msg
       real(kind=rkind), dimension(:), allocatable :: tmpdata
 
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           frz_model = frz_lte
         case ("LTNE")
@@ -80,7 +80,7 @@ module freeze_read
           frz_model = frz_icene
       end select
 
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           call find_unit(file_freeze, 200)
           open(unit = file_freeze, file="drutes.conf/freeze/freeze.conf", action="read", status="old", iostat=i_err)
@@ -163,7 +163,7 @@ module freeze_read
       end if
       
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
          write(unit = msg, fmt = *) "Tr [degrees C] must be below the freezing temperature 0 C"
          call fileread(Tr, file_freeze, ranges=(/-273.15_rkind, -epsilon(0.0_rkind)/), errmsg=trim(msg))
@@ -320,7 +320,7 @@ module freeze_read
         end select
       end do 
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze", "LTNE")
           continue
         case("ICENE")
@@ -356,7 +356,7 @@ module freeze_read
 		      
       close(file_freeze)	      
 
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           call find_unit(file_freeze, 200)
           open(unit = file_freeze, file="drutes.conf/freeze/freeze_heat_LTE.conf", action="read", status="old", iostat=i_err)
@@ -383,7 +383,7 @@ module freeze_read
           print *, "exited from freeze_read::freeze_reader"
           error stop
       end select
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           CONTINUE
         case ("LTNE")
@@ -409,7 +409,7 @@ module freeze_read
       
       deallocate(tmpdata)
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze", "ICENE")
         
           write(unit = msg, fmt = *) "HINT 1: Is the snow density positive?", new_line("a"),&
@@ -517,7 +517,7 @@ module freeze_read
       end do
       
       
-    select case (drutes_config%name)
+    select case (frz_name)
       case ("freeze", "ICENE")
         CONTINUE
       case ("LTNE")

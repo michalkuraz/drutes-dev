@@ -12,6 +12,7 @@ module freeze_fnc
   public :: T_m, qsl_neg, qsl_pos
   public :: dCpdhw, dCpdT, dCpdhl, diffTh
   public :: freeze_wat_storage, freeze_energy, zerord_mixed_wat, zerord_mixed_heat
+  public :: dthetal_dc, capacityhc, capacityTc, diffhc, diffTc
         
       
   
@@ -834,7 +835,8 @@ module freeze_fnc
       real(kind=rkind), dimension(3)  :: gradH
       real(kind=rkind), dimension(3)  :: vct
       real(kind=rkind) :: h
-      real(kind=rkind), dimension(:), allocatable, save :: gradient, gradientT
+      real(kind=rkind), dimension(:), allocatable, save :: gradient, gradientT, gradientc
+      real(kind=rkind), dimension(3,3)  :: Klc
       type(integpnt_str) :: quadpnt_loc
       
 
@@ -875,6 +877,19 @@ module freeze_fnc
       end if
       
       vct(1:D) = matmul(-Klh(1:D,1:D), gradient(1:D))+matmul(-Klt(1:D,1:D), gradientT(1:D))
+      
+      ! freezing point depression by a solute: the liquid flux -K grad(h_l + z) contains -K dh_l/dc grad c
+      if (frz_salt_ord > 0 .and. present(quadpnt)) then
+      
+        if (.not. allocated(gradientc)) allocate(gradientc(drutes_config%dimen))
+        
+        call pde(frz_salt_ord)%getgrad(quadpnt, gradientc)
+        
+        call diffhc(pde(wat), layer, quadpnt, tensor = Klc(1:D, 1:D))
+        
+        vct(1:D) = vct(1:D) + matmul(-Klc(1:D,1:D), gradientc(1:D))
+        
+      end if
 
       if (present(flux_length)) then
         flux_length = norm2(vct(1:D))
@@ -1859,6 +1874,8 @@ module freeze_fnc
       
       real(kind=rkind) :: dtemp
       
+      real(kind=rkind) :: dc
+      
       qpnt_new = quadpnt
       
       qpnt_new%column = 2
@@ -1872,6 +1889,14 @@ module freeze_fnc
       dtemp = temp_qp(qpnt_new) - temp_qp(qpnt_old)
       
       val = capacityhh(pde_loc, layer, qpnt_new)*dh + capacityhT(pde_loc, layer, qpnt_new)*dtemp
+      
+      if (frz_salt_ord > 0) then
+      
+        dc = pde(frz_salt_ord)%getval(qpnt_new) - pde(frz_salt_ord)%getval(qpnt_old)
+        
+        val = val + capacityhc(pde_loc, layer, qpnt_new)*dc
+        
+      end if
       
       val = val - (freeze_wat_storage(layer, qpnt_new) - freeze_wat_storage(layer, qpnt_old))
       
@@ -1908,6 +1933,8 @@ module freeze_fnc
       
       real(kind=rkind) :: dtemp
       
+      real(kind=rkind) :: dc
+      
       qpnt_new = quadpnt
       
       qpnt_new%column = 2
@@ -1922,11 +1949,173 @@ module freeze_fnc
       
       val = capacityTT(pde_loc, layer, qpnt_new)*dtemp + capacityTh(pde_loc, layer, qpnt_new)*dh
       
+      if (frz_salt_ord > 0) then
+      
+        dc = pde(frz_salt_ord)%getval(qpnt_new) - pde(frz_salt_ord)%getval(qpnt_old)
+        
+        val = val + capacityTc(pde_loc, layer, qpnt_new)*dc
+        
+      end if
+      
       val = val - (freeze_energy(layer, qpnt_new) - freeze_energy(layer, qpnt_old))
       
       val = val/time_step
       
     end function zerord_mixed_heat
+
+
+    !> derivative of the liquid water content with respect to the solute concentration dtheta_l/dc = C(h_l) dh_l/dc
+    !! [1 / concentration unit] (freezing point depression by a solute)
+    function dthetal_dc(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value
+      real(kind=rkind) :: val
+      
+      val = dhl_dc(layer, quadpnt)
+      
+      if (abs(val) > 0.0_rkind) then
+      
+        val = capacity_l(layer, quadpnt)*val
+        
+      end if
+      
+    end function dthetal_dc
+    
+    
+    !> water flow: capacity with respect to the solute concentration, d/dc (theta_l + rho_i/rho_l theta_i)
+    !! = (1 - rho_i/rho_l) dtheta_l/dc, the total water content theta(h_w) does not depend on c
+    function capacityhc(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> pde object of the water flow equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return value [1 / concentration unit]
+      real(kind=rkind) :: val
+      
+      val = (1.0_rkind - rho_ice/rho_wat(quadpnt))*dthetal_dc(layer, quadpnt)
+      
+    end function capacityhc
+    
+    
+    !> heat: capacity with respect to the solute concentration, d/dc of freeze_fnc::freeze_energy:
+    !! [(C_l rho_l - C_i rho_i)(T - T_ref) + L_f rho_i] dtheta_l/dc, the ice content changes by -dtheta_l/dc and the
+    !! air content does not change
+    function capacityTc(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use global_objs
+      use freeze_globs
+      use pde_objs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return value [J.m^-3 / concentration unit]
+      real(kind=rkind) :: val
+      
+      real(kind=rkind) :: dthl
+      
+      dthl = dthetal_dc(layer, quadpnt)
+      
+      val = (freeze_par(layer)%Cl*rho_wat(quadpnt) - freeze_par(layer)%Ci*rho_ice)*(temp_qp(quadpnt) - T_ref)
+      
+      val = (val + Lf*rho_ice)*dthl
+      
+    end function capacityTc
+    
+    
+    !> water flow: conductivity with respect to the solute concentration K_lc = K_lh dh_l/dc, the liquid flux is
+    !! -K_lh grad(h_l + z) and h_l depends on c through the freezing temperature T_f(c)
+    subroutine diffhc(pde_loc, layer, quadpnt, x, tensor, scalar)
+      use typy
+      use global_objs
+      use freeze_globs
+      
+      !> pde object of the water flow equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return tensor
+      real(kind=rkind), dimension(:,:), intent(out), optional :: tensor
+      !> not used
+      real(kind=rkind), intent(out), optional :: scalar
+      
+      real(kind=rkind) :: dhc
+      
+      integer(kind=ikind) :: D
+      
+      D = drutes_config%dimen
+      
+      dhc = dhl_dc(layer, quadpnt)
+      
+      if (abs(dhc) > 0.0_rkind) then
+      
+        call diffhh(pde(wat), layer, quadpnt, tensor = tensor(1:D, 1:D))
+        
+        tensor(1:D, 1:D) = dhc*tensor(1:D, 1:D)
+        
+      else
+      
+        tensor(1:D, 1:D) = 0
+        
+      end if
+      
+    end subroutine diffhc
+    
+    
+    !> heat: advection of the sensible heat by the part -K_lc grad c of the liquid flux, see freeze_fnc::diffTh
+    subroutine diffTc(pde_loc, layer, quadpnt, x, tensor, scalar)
+      use typy
+      use global_objs
+      use freeze_globs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> return tensor
+      real(kind=rkind), dimension(:,:), intent(out), optional :: tensor
+      !> not used
+      real(kind=rkind), intent(out), optional :: scalar
+      
+      integer(kind=ikind) :: D
+      
+      D = drutes_config%dimen
+      
+      call diffhc(pde(wat), layer, quadpnt, tensor = tensor(1:D, 1:D))
+      
+      tensor(1:D, 1:D) = tensor(1:D, 1:D)*(temp_qp(quadpnt) - T_ref)*freeze_par(layer)%Cl*rho_wat(quadpnt)
+      
+    end subroutine diffTc
 
 
 end module freeze_fnc

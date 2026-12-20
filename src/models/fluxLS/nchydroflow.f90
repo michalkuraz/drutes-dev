@@ -298,7 +298,8 @@ contains
     use globals, only: drutes_config
     use ncglobvars, only: LSconservative, LSbank_noflow
 
-    if (.not. LSconservative .or. .not. LSbank_noflow .or. drutes_config%dimen /= 2 .or. drutes_config%it_method /= 0) then
+    if (.not. LSconservative .or. .not. LSbank_noflow .or. drutes_config%dimen /= 2 .or. &
+        (drutes_config%it_method == 1 .or. drutes_config%it_method == 2)) then
 
       error stop 'Hydro reconstruction requires conservative 2D Picard/no-flow banks'
 

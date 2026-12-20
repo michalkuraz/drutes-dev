@@ -19,7 +19,7 @@
 
 module ade_globals
   use typy
-  use pde_objs, only: vector_fnc
+  use pde_objs, only: vector_fnc, scalar_fnc
   
   !> parameters of sorption model
   type, public :: sorption_str
@@ -92,6 +92,17 @@ module ade_globals
   logical, public :: ade_conservative = .false.
   !> liquid water flux transporting the solute if it differs from the flux of process 1 (REevap: liquid without vapor)
   procedure(vector_fnc), pointer, public :: ade_liqflux => null()
+
+  !> volumetric content of the liquid water of the flow model, if not associated pde(1)%mass(1) (RE, REevap);
+  !! freeze: the unfrozen water content theta_l, a function of the water and heat solutions
+  procedure(scalar_fnc), pointer, public :: ade_thetafnc => null()
+
+  !> process number of the water flow equation, the first argument of ade_thetafnc
+  integer(kind=ikind), public :: ade_watpos = 1
+
+  !> saturated water content for each layer, used for the mass of the solid phases (kinetic sorption), if not
+  !! allocated vgset(:)%ths of the Richards equation
+  real(kind=rkind), dimension(:), allocatable, public :: ade_ths
   !> boundary type of the Richards equation: hydrostatic saline water, H = z_sea + eta c_sea (z_sea - z), the
   !! value in the boundary file is z_sea (density dependent flow)
   integer(kind=ikind), parameter, public :: re_saline_code = 11

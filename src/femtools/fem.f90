@@ -154,7 +154,7 @@ module fem
           call write_obs()
           if (solve_bcfluxes) then
             ! conservative fluxes need the standard Picard storage of time levels (results_extractor)
-            if (drutes_config%it_method == 0) call bcflux_conservative()
+            if (.not. (drutes_config%it_method == 1 .or. drutes_config%it_method == 2)) call bcflux_conservative()
             call write_bcfluxes()
           end if
 
@@ -170,7 +170,7 @@ module fem
         
             end do
 
-            if (drutes_config%it_method > 0) then
+            if (drutes_config%it_method == 1 .or. drutes_config%it_method == 2) then
 
               call print_domains("separately")
               call print_elements_dd("separately")

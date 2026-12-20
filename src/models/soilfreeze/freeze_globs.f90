@@ -70,6 +70,10 @@ module freeze_globs
   integer(kind=ikind), parameter, public :: frz_ltne = 2
   integer(kind=ikind), parameter, public :: frz_icene = 3
   integer(kind=ikind), public :: frz_model = 0
+
+  !> name of the freeze model variant (freeze, LTNE, ICENE): the problem name for the freeze problems, set by
+  !! ADE for the transport of a solute in a freezing soil (ADE.conf, coupling with the water flow freeze or LTNE)
+  character(len=6), public :: frz_name = ""
   
   !> material identifiers of freeze_sys%mat_id
   integer(kind=ikind), parameter, public :: mat_soil = 1
@@ -121,5 +125,31 @@ module freeze_globs
   
   real(kind=rkind), public :: Tr
   integer(kind = ikind), public :: wat, heat_proc, ice, heat_solid
+  
+  
+  !> freezing temperature [K] of the soil solution, or its derivative with respect to the solute concentration
+  !! [K / concentration unit], in the integration point
+  abstract interface
+    function frz_tf_fnc(quadpnt) result(val)
+      use typy
+      use global_objs
+      
+      !> Gauss quadrature point structure, quadpnt%column selects the time level
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value
+      real(kind=rkind) :: val
+      
+    end function frz_tf_fnc
+  end interface
+  
+  !> freezing point depression by a solute (ADE coupled with freeze or LTNE, drutes.conf/ADE/freeze_solute.conf):
+  !! freezing temperature T_f(c) [K], set by the ADE model; not associated: T_f = Tfk
+  procedure(frz_tf_fnc), pointer, public :: frz_tfsalt => null()
+  
+  !> derivative dT_f/dc of the freezing temperature [K / concentration unit], set together with frz_tfsalt
+  procedure(frz_tf_fnc), pointer, public :: frz_dtfsalt_dc => null()
+  
+  !> process number of the solute that depresses the freezing point (0: no solute effect)
+  integer(kind=ikind), public :: frz_salt_ord = 0
 
 end module freeze_globs

@@ -44,7 +44,7 @@ contains
 
     end if
 
-    if (drutes_config%dimen /= 2 .or. drutes_config%it_method /= 0) then
+    if (drutes_config%dimen /= 2 .or. (drutes_config%it_method == 1 .or. drutes_config%it_method == 2)) then
 
       error stop 'ADEnc no-flow banks require 2D and standard Picard (no Schwarz)'
 

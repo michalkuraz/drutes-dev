@@ -39,9 +39,15 @@ module freeze_helper
   !> cache of the relative hydraulic conductivity of the liquid water K_r(h_l)
   type(qp_cache_str), private :: kl_cache
   
-  public :: temp_qp, capacity_l, kl_rel, getval_temp_fr, temp_K
+  !> cache of the freezing temperature T_f(c) [K] (only with the freezing point depression by a solute)
+  type(qp_cache_str), private :: tf_cache
   
-  private :: qp_cache_on, qp_cache_get, qp_cache_put, qp_cache_alloc
+  !> cache of the derivative of the liquid water pressure head with respect to the solute concentration dh_l/dc
+  type(qp_cache_str), private :: dhlc_cache
+  
+  public :: temp_qp, capacity_l, kl_rel, getval_temp_fr, temp_K, dhl_dc, tr_reg
+  
+  private :: qp_cache_on, qp_cache_get, qp_cache_put, qp_cache_alloc, dhl_dtf
       
   
   contains
@@ -67,7 +73,8 @@ module freeze_helper
       
       if (quadpnt%ddlocal) RETURN
       
-      if (drutes_config%it_method /= 0) RETURN
+      ! the domain decomposition methods (1, 2) do not update xvect_stamp in the subdomain solutions
+      if (drutes_config%it_method == 1 .or. drutes_config%it_method == 2) RETURN
       
       if (quadpnt%column < 1 .or. quadpnt%column > 2) RETURN
       
@@ -86,6 +93,14 @@ module freeze_helper
         call qp_cache_alloc(cl_cache, ngp)
         
         call qp_cache_alloc(kl_cache, ngp)
+        
+        if (frz_salt_ord > 0) then
+        
+          call qp_cache_alloc(tf_cache, ngp)
+          
+          call qp_cache_alloc(dhlc_cache, ngp)
+          
+        end if
         
       end if
       
@@ -334,8 +349,10 @@ module freeze_helper
       integer(kind=ikind), intent(in) :: layer
       type(integpnt_str), intent(in), optional :: quadpnt
       real(kind=rkind), dimension(:), intent(in), optional    :: x
-      !> return value:Liquid water density  rho_l [kg/m^3]
+      !> return value: freezing temperature [K]
       real(kind=rkind):: val
+      
+      logical :: cached
 
       
        if (.not. present(quadpnt)) then
@@ -347,12 +364,59 @@ module freeze_helper
       
       select case (freeze_par(layer)%mat_id)
         case (mat_soil)
-          val = Tfk!*exp(hw_cl(pde(wat), layer, quadpnt)*grav/Lf)
+          if (associated(frz_tfsalt)) then
+          
+            ! freezing point depression by the solute, drutes.conf/ADE/freeze_solute.conf
+            cached = qp_cache_on(quadpnt)
+            
+            if (cached) then
+            
+              if (qp_cache_get(tf_cache, quadpnt, val)) RETURN
+              
+            end if
+            
+            val = frz_tfsalt(quadpnt)
+            
+            if (cached) then
+            
+              call qp_cache_put(tf_cache, quadpnt, val)
+              
+            end if
+            
+          else
+          
+            val = Tfk!*exp(hw_cl(pde(wat), layer, quadpnt)*grav/Lf)
+            
+          end if
         case (mat_snow)
           val = Tfk
       end select
 
     end function T_fr
+    
+    
+    !> temperature [K] below which the regularization factor of dh_l/dT is 1: Tr for the freezing temperature
+    !! Tfk of pure water, shifted with the freezing temperature T_f of the soil solution (the width Tfk - Tr of the
+    !! regularization interval is kept)
+    function tr_reg(Tf) result(val)
+      use typy
+      
+      !> freezing temperature [K]
+      real(kind=rkind), intent(in) :: Tf
+      !> return value [K]
+      real(kind=rkind) :: val
+      
+      if (Tf == Tfk) then
+      
+        val = Tr
+        
+      else
+      
+        val = Tf - (Tfk - Tr)
+        
+      end if
+      
+    end function tr_reg
   
      function rho_wat(quadpnt) result(val)
       use typy
@@ -444,11 +508,15 @@ module freeze_helper
       
       real(kind=rkind) :: sin_T
       
+      real(kind=rkind) :: Trl
+      
+      Trl = tr_reg(Tf)
+      
       if (T >= Tf) then
         
         fac = 0
         
-      else if (T < Tr .or. Tr >= Tf) then
+      else if (T < Trl .or. Trl >= Tf) then
         
         fac = 1
         
@@ -456,7 +524,7 @@ module freeze_helper
         
         pi = 4*atan(1.0_rkind)
         
-        sin_T = (Tr - T)/(Tr - Tf)
+        sin_T = (Trl - T)/(Trl - Tf)
         
         fac = sin(sin_T*pi + pi/2)/2.0_rkind + 0.5_rkind
         
@@ -468,15 +536,21 @@ module freeze_helper
     !> integral of the regularized dh_l/dT over (Tlow, Tf), with Tr <= Tlow <= Tf, by the composite
     !! three point Gauss-Legendre rule with a fixed number of subintervals, so that the result is a
     !! smooth function of Tlow (the regularization factor is continuously differentiable)
-    function dhldT_integral(Tlow, Tf) result(val)
+    function dhldT_integral(Tlow, Tf, over_T) result(val)
       use typy
       
       !> lower bound of the integral [K]
       real(kind=rkind), intent(in) :: Tlow
       !> freezing temperature, the upper bound of the integral [K]
       real(kind=rkind), intent(in) :: Tf
-      !> return value: integral of dh_l/dT [m]
+      !> .true.: the integrand is dh_l/dT / T (needed by dh_l/dT_f), default .false.
+      logical, intent(in), optional :: over_T
+      !> return value: integral of dh_l/dT [m], or of dh_l/dT / T [m.K^-1]
       real(kind=rkind) :: val
+      
+      real(kind=rkind) :: tq
+      
+      logical :: divide
       
       !> number of subintervals
       integer(kind=ikind), parameter :: nsub = 8
@@ -499,6 +573,14 @@ module freeze_helper
       
       width = (Tf - Tlow)/nsub
       
+      divide = .false.
+      
+      if (present(over_T)) then
+      
+        divide = over_T
+        
+      end if
+      
       val = 0
       
       do i = 1, nsub
@@ -507,7 +589,17 @@ module freeze_helper
         
         do j = 1, 3
           
-          val = val + width/2.0_rkind*weights_gl(j)*dhldT(T = midpoint + width/2.0_rkind*nodes_gl(j), Tf = Tf)
+          if (divide) then
+          
+            tq = midpoint + width/2.0_rkind*nodes_gl(j)
+            
+            val = val + width/2.0_rkind*weights_gl(j)*dhldT(T = tq, Tf = Tf)/tq
+            
+          else
+          
+            val = val + width/2.0_rkind*weights_gl(j)*dhldT(T = midpoint + width/2.0_rkind*nodes_gl(j), Tf = Tf)
+            
+          end if
           
         end do
         
@@ -531,6 +623,90 @@ module freeze_helper
       val = reg_factor(T, Tf)*Lf/grav/T
           
     end function dhldT
+    
+    
+    !> derivative of the liquid water pressure head with respect to the freezing temperature dh_l/dT_f [m.K^-1],
+    !! with the regularization interval shifted with T_f (freeze_helper::tr_reg): for T < T_f
+    !! h_l = h_w - int_T^Tf fac(T_f - s) L_f/(g s) ds, and
+    !! dh_l/dT_f = -dh_l/dT + int_max(T,Tr)^Tf fac L_f/(g s^2) ds + L_f/g (1/T - 1/Tr) for T < Tr
+    function dhl_dtf(T, Tf) result(val)
+      use typy
+      
+      !> temperature [K]
+      real(kind=rkind), intent(in) :: T
+      !> freezing temperature [K]
+      real(kind=rkind), intent(in) :: Tf
+      !> return value [m.K^-1]
+      real(kind=rkind) :: val
+      
+      real(kind=rkind) :: Trl
+      
+      Trl = tr_reg(Tf)
+      
+      if (T >= Tf) then
+      
+        val = 0
+        
+      else if (Trl >= Tf) then
+      
+        val = -Lf/grav/Tf
+        
+      else
+      
+        val = -dhldT(T, Tf) + dhldT_integral(max(T, Trl), Tf, over_T = .true.)
+        
+        if (T < Trl) then
+        
+          val = val + Lf/grav*(1.0_rkind/T - 1.0_rkind/Trl)
+          
+        end if
+        
+      end if
+      
+    end function dhl_dtf
+    
+    
+    !> derivative of the liquid water pressure head with respect to the solute concentration dh_l/dc
+    !! [m / concentration unit] = dh_l/dT_f dT_f/dc, zero without the freezing point depression by a solute
+    function dhl_dc(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure
+      type(integpnt_str), intent(in) :: quadpnt
+      !> return value
+      real(kind=rkind) :: val
+      
+      logical :: cached
+      
+      if (.not. associated(frz_dtfsalt_dc) .or. freeze_par(layer)%mat_id /= mat_soil) then
+      
+        val = 0
+        
+        RETURN
+        
+      end if
+      
+      cached = qp_cache_on(quadpnt)
+      
+      if (cached) then
+      
+        if (qp_cache_get(dhlc_cache, quadpnt, val)) RETURN
+        
+      end if
+      
+      val = dhl_dtf(temp_qp(quadpnt), T_fr(pde(wat), layer, quadpnt))*frz_dtfsalt_dc(quadpnt)
+      
+      if (cached) then
+      
+        call qp_cache_put(dhlc_cache, quadpnt, val)
+        
+      end if
+      
+    end function dhl_dc
     
     function rho_icewat(quadpnt) result(rho)
 
@@ -692,6 +868,8 @@ module freeze_helper
       
       real(kind=rkind) :: T_f
       
+      real(kind=rkind) :: Trl
+      
       type(integpnt_str) :: quadpnt_loc
       
       logical :: cached
@@ -728,21 +906,23 @@ module freeze_helper
           
           T_f = T_fr(pde(wat), layer, quadpnt)
           
+          Trl = tr_reg(T_f)
+          
           if (temp >= T_f) then
           
             val = hw
             
-          else if (Tr >= T_f) then
+          else if (Trl >= T_f) then
           
             val = hw + Lf/grav*log(temp/T_f)
             
           else
           
-            val = hw - dhldT_integral(max(temp, Tr), T_f)
+            val = hw - dhldT_integral(max(temp, Trl), T_f)
             
-            if (temp < Tr) then
+            if (temp < Trl) then
             
-              val = val + Lf/grav*log(temp/Tr)
+              val = val + Lf/grav*log(temp/Trl)
               
             end if
             

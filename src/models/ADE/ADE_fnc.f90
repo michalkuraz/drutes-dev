@@ -36,6 +36,7 @@ module ADE_fnc
   public :: ADEcs_icond, ADEcs_mass
   public :: ADE_dirichlet, ADE_neumann, ADE_null_bc
   public :: ADE_robin, ADE_tder_cons, ade_waterflux
+  public :: ade_theta, ADE_reaction_cons
   
   contains
     subroutine ADEdispersion(pde_loc, layer, quadpnt, x, tensor, scalar)
@@ -90,7 +91,7 @@ module ADE_fnc
 
       else
 
-        theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
+        theta = ade_theta(layer, quadpnt)
         call ade_waterflux(layer, quadpnt, q_w(1:D))
 
       end if
@@ -180,7 +181,7 @@ module ADE_fnc
       
       if (use_richards) then
 
-        theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
+        theta = ade_theta(layer, quadpnt)
 
       else
 
@@ -316,7 +317,7 @@ module ADE_fnc
       if (.not. use_richards) then
         theta = adepar(layer)%water_cont
       else
-        theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
+        theta = ade_theta(layer, quadpnt)
       end if
       
       if (present(quadpnt)) then
@@ -349,7 +350,7 @@ module ADE_fnc
       
      
       if (use_richards) then
-        theta = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
+        theta = ade_theta(layer, quadpnt)
       else
         theta = adepar(layer)%water_cont
       end if
@@ -394,7 +395,7 @@ module ADE_fnc
       real(kind=rkind) :: theta
       
       if (use_richards) then
-        theta = pde(1)%mass(1)%val(pde(1),layer, quadpnt)
+        theta = ade_theta(layer, quadpnt)
       else
         theta = adepar(layer)%water_cont
       end if
@@ -841,6 +842,8 @@ module ADE_fnc
       
       if (pde_loc%order == 2) then
         theta = adepar(layer)%water_cont
+      else if (allocated(ade_ths)) then
+        theta = ade_ths(layer)
       else 
         theta = vgset(layer)%ths
       end if
@@ -1142,15 +1145,86 @@ module ADE_fnc
 
       quadpnt_loc%column = 2
 
-      thnew = pde(1)%mass(1)%val(pde(1), layer, quadpnt_loc)
+      thnew = ade_theta(layer, quadpnt_loc)
 
       quadpnt_loc%column = 1
 
-      thold = pde(1)%mass(1)%val(pde(1), layer, quadpnt_loc)
+      thold = ade_theta(layer, quadpnt_loc)
 
       val = val - thnew + thold
 
     end function ADE_tder_cons
+
+
+    !> volumetric content of the liquid water of the coupled flow model in quadpnt (the time level of
+    !! quadpnt%column): ade_thetafnc (freeze: unfrozen water), otherwise pde(1)%mass(1) (RE, REevap)
+    function ade_theta(layer, quadpnt) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use ADE_globals
+
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> liquid water content [-]
+      real(kind=rkind) :: val
+
+
+      if (associated(ade_thetafnc)) then
+
+        val = ade_thetafnc(pde(ade_watpos), layer, quadpnt)
+
+      else
+
+        val = pde(1)%mass(1)%val(pde(1), layer, quadpnt)
+
+      end if
+
+    end function ade_theta
+
+
+    !> reaction coefficient of the conservative form solved after the water flow (staged solution, the flow
+    !! model is known at the new time level): ADE_reaction - (theta - theta^n)/dt, with the capacity
+    !! theta^n of ADE_tder_cons the time term is exactly (theta c - theta^n c^n)/dt; the water that freezes
+    !! (or evaporates) leaves the solute in the liquid
+    function ADE_reaction_cons(pde_loc, layer, quadpnt, x) result(val)
+      use typy
+      use global_objs
+      use pde_objs
+      use globals
+      use ADE_globals
+
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> value of the nonlinear function
+      real(kind=rkind), dimension(:), intent(in), optional    :: x
+      !> reaction coefficient
+      real(kind=rkind) :: val
+
+      type(integpnt_str) :: quadpnt_loc
+      real(kind=rkind) :: thnew, thold
+
+
+      val = ADE_reaction(pde_loc, layer, quadpnt)
+
+      quadpnt_loc = quadpnt
+
+      quadpnt_loc%column = 2
+
+      thnew = ade_theta(layer, quadpnt_loc)
+
+      quadpnt_loc%column = 1
+
+      thold = ade_theta(layer, quadpnt_loc)
+
+      val = val - (thnew - thold)/time_step
+
+    end function ADE_reaction_cons
 
 
 end module ADE_fnc

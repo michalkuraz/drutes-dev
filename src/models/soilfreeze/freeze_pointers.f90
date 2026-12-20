@@ -10,10 +10,15 @@ module freeze_pointers
       use globals
       use freeze_globs
       use freeze_read
+      use core_tools
       
       integer(kind=ikind), intent(out) :: processes
+
+      ! the freeze problems themselves, ADE sets the variant before
+      if (len_trim(frz_name) == 0) frz_name = cut(drutes_config%name)
+
       call read_frrate()
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
             processes = 2
          case ("LTNE")
@@ -52,7 +57,7 @@ module freeze_pointers
       
       integer(kind=ikind) :: i
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           call freeze_reader(pde(wat))
         case ("LTNE")
@@ -74,7 +79,7 @@ module freeze_pointers
       
     ! pointers for water flow model
       pde(wat)%pde_fnc(wat)%elasticity => capacityhh
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           pde(wat)%pde_fnc(heat_proc)%elasticity => capacityhT
           
@@ -121,7 +126,7 @@ module freeze_pointers
       pde(wat)%print_mass = .true.
       deallocate(pde(wat)%mass)
 
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
             allocate(pde(wat)%mass_name(5,2))
             allocate(pde(wat)%mass(5))
@@ -246,7 +251,7 @@ module freeze_pointers
       
       pde(heat_proc)%initcond => temp_initcond 
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           pde(heat_proc)%pde_fnc(heat_proc)%zerord => zerord_mixed_heat
         case ("LTNE")
@@ -284,7 +289,7 @@ module freeze_pointers
       end do  
           !pointers for solid heat flow model
 
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze", "ICENE")
          CONTINUE
         case ("LTNE")
@@ -346,7 +351,7 @@ module freeze_pointers
           error stop
       end select
       
-      select case (drutes_config%name)
+      select case (frz_name)
         case ("freeze")
           CONTINUE
         case ("LTNE")
