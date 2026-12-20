@@ -12,7 +12,7 @@ module freeze_fnc
   public :: T_m, qsl_neg, qsl_pos
   public :: dCpdhw, dCpdT, dCpdhl, diffTh
   public :: freeze_wat_storage, freeze_energy, zerord_mixed_wat, zerord_mixed_heat
-  public :: dthetal_dc, capacityhc, capacityTc, diffhc, diffTc
+  public :: dthetal_dc, capacityhc, capacityTc, diffhc, diffTc, frz_buoyancy, frz_buoyancy_heat
         
       
   
@@ -837,6 +837,7 @@ module freeze_fnc
       real(kind=rkind) :: h
       real(kind=rkind), dimension(:), allocatable, save :: gradient, gradientT, gradientc
       real(kind=rkind), dimension(3,3)  :: Klc
+      real(kind=rkind), dimension(3)  :: wbuoy
       type(integpnt_str) :: quadpnt_loc
       
 
@@ -888,6 +889,15 @@ module freeze_fnc
         call diffhc(pde(wat), layer, quadpnt, tensor = Klc(1:D, 1:D))
         
         vct(1:D) = vct(1:D) + matmul(-Klc(1:D,1:D), gradientc(1:D))
+        
+      end if
+      
+      ! density dependent flow: the liquid flux -K (grad H + eta c e_z) contains w c, see freeze_fnc::frz_buoyancy
+      if (frz_dens_ord > 0 .and. present(quadpnt)) then
+      
+        call frz_buoyancy(pde(wat), layer, quadpnt, vector_out = wbuoy(1:D))
+        
+        vct(1:D) = vct(1:D) + pde(frz_dens_ord)%getval(quadpnt)*wbuoy(1:D)
         
       end if
 
@@ -2116,6 +2126,116 @@ module freeze_fnc
       tensor(1:D, 1:D) = tensor(1:D, 1:D)*(temp_qp(quadpnt) - T_ref)*freeze_par(layer)%Cl*rho_wat(quadpnt)
       
     end subroutine diffTc
+    
+    
+    !> density dependent flow of the liquid water, rho = rho_0 (1 + eta c) (Boussinesq approximation): the liquid
+    !! flux is -K_lh (grad H + eta c e_z) = -K_lh grad H + w c, the water flow equation gets the conservative
+    !! convection term div(w c) of the solute concentration, w = -eta K_lh e_z [m.s^-1 / concentration unit]
+    subroutine frz_buoyancy(pde_loc, layer, quadpnt, x, vector_in, vector_out, scalar)
+      use typy
+      use global_objs
+      use freeze_globs
+      
+      !> pde object of the water flow equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: vector_in
+      !> output vector w
+      real(kind=rkind), dimension(:), intent(out), optional :: vector_out
+      !> length of w
+      real(kind=rkind), intent(out), optional :: scalar
+      
+      real(kind=rkind), dimension(3,3) :: Klh
+      
+      real(kind=rkind), dimension(3) :: w
+      
+      real(kind=rkind) :: vcos
+      
+      integer(kind=ikind) :: D
+      
+      D = drutes_config%dimen
+      
+      call diffhh(pde(wat), layer, quadpnt, tensor = Klh(1:D, 1:D))
+      
+      ! the vertical axis is the last coordinate, in 1D inclined by the angle of anisotropy (as in getval_retotfr)
+      if (D == 1) then
+      
+        vcos = cos(4*atan(1.0_rkind)/180*freeze_par(layer)%anisoangle(1))
+        
+      else
+      
+        vcos = 1.0_rkind
+        
+      end if
+      
+      w(1:D) = -frz_dens_eta*Klh(1:D, D)*vcos
+      
+      if (present(vector_out)) then
+      
+        vector_out(1:D) = w(1:D)
+        
+      end if
+      
+      if (present(scalar)) then
+      
+        scalar = norm2(w(1:D))
+        
+      end if
+      
+    end subroutine frz_buoyancy
+    
+    
+    !> heat equation: advection of the sensible heat by the buoyancy part w c of the liquid flux,
+    !! C_l rho_l (T - T_ref) w, see freeze_fnc::frz_buoyancy and freeze_fnc::diffTh
+    subroutine frz_buoyancy_heat(pde_loc, layer, quadpnt, x, vector_in, vector_out, scalar)
+      use typy
+      use global_objs
+      use freeze_globs
+      
+      !> pde object of the heat equation
+      class(pde_str), intent(in) :: pde_loc
+      !> material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpnt
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: x
+      !> not used
+      real(kind=rkind), dimension(:), intent(in), optional :: vector_in
+      !> output vector
+      real(kind=rkind), dimension(:), intent(out), optional :: vector_out
+      !> length of the output vector
+      real(kind=rkind), intent(out), optional :: scalar
+      
+      real(kind=rkind), dimension(3) :: w
+      
+      integer(kind=ikind) :: D
+      
+      D = drutes_config%dimen
+      
+      call frz_buoyancy(pde(wat), layer, quadpnt, vector_out = w(1:D))
+      
+      w(1:D) = w(1:D)*freeze_par(layer)%Cl*rho_wat(quadpnt)*(temp_qp(quadpnt) - T_ref)
+      
+      if (present(vector_out)) then
+      
+        vector_out(1:D) = w(1:D)
+        
+      end if
+      
+      if (present(scalar)) then
+      
+        scalar = norm2(w(1:D))
+        
+      end if
+      
+    end subroutine frz_buoyancy_heat
 
 
 end module freeze_fnc

@@ -140,13 +140,7 @@ module ADE_pointers
 
         if (.not. use_richards) then
 
-          call file_error(adeconf, "ADE.conf: the density dependent flow needs the coupling with the water flow (RE or REevap)")
-
-        end if
-
-        if (ade_flow == "freeze" .or. ade_flow == "LTNE") then
-
-          call file_error(adeconf, "ADE.conf: the density dependent flow is not implemented for the freezing soil")
+          call file_error(adeconf, "ADE.conf: the density dependent flow needs the coupling with the water flow")
 
         end if
 
@@ -209,9 +203,10 @@ module ADE_pointers
       use evap_RE_constitutive
       use evap_heat_constitutive
       use dummy_procs, only: dummy_vector
-      use freeze_globs, only: wat, heat_proc, freeze_par, frz_salt_ord, frz_tfsalt, frz_dtfsalt_dc
+      use freeze_globs, only: wat, heat_proc, freeze_par, frz_salt_ord, frz_tfsalt, frz_dtfsalt_dc, frz_dens_ord, &
+                              frz_dens_eta
       use freeze_pointers, only: frz_pointers
-      use freeze_fnc, only: all_fluxes, capacityhc, capacityTc, diffhc, diffTc
+      use freeze_fnc, only: all_fluxes, capacityhc, capacityTc, diffhc, diffTc, frz_buoyancy, frz_buoyancy_heat
       use freeze_helper, only: thetal
       use ADE_frzsalt
       
@@ -358,6 +353,20 @@ module ADE_pointers
             pde(adepos)%pde_fnc(adepos)%zerord => frzade_zerord
             
           end if
+          
+          if (density_on) then
+          
+            ! density dependent flow of the liquid water, rho = rho_0 (1 + eta c): buoyancy div(w c) in the water flow
+            ! and the advection of the sensible heat by w c, the term w c is a part of the liquid flux (all_fluxes)
+            frz_dens_ord = adepos
+            
+            frz_dens_eta = dens_eta
+            
+            pde(wat)%pde_fnc(adepos)%cons_convect => frz_buoyancy
+            
+            pde(heat_proc)%pde_fnc(adepos)%cons_convect => frz_buoyancy_heat
+            
+          end if
 
       end select
 
@@ -403,7 +412,7 @@ module ADE_pointers
 
       end if
 
-      if (density_on) then
+      if (density_on .and. (ade_flow == "RE" .or. ade_flow == "REevap")) then
 
         ! buoyancy -div(w c), w = -eta K e_z, in the Richards equation
         pde(1)%pde_fnc(adepos)%cons_convect => REbuoyancy

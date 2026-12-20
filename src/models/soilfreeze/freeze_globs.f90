@@ -151,5 +151,11 @@ module freeze_globs
   
   !> process number of the solute that depresses the freezing point (0: no solute effect)
   integer(kind=ikind), public :: frz_salt_ord = 0
+  
+  !> process number of the solute of the density dependent flow, rho = rho_0 (1 + eta c) (0: no density effect)
+  integer(kind=ikind), public :: frz_dens_ord = 0
+  
+  !> density coefficient eta [1 / concentration unit] of the density dependent flow (ADE.conf)
+  real(kind=rkind), public :: frz_dens_eta = 0
 
 end module freeze_globs
