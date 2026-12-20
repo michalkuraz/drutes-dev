@@ -859,7 +859,14 @@ module feminittools
           select case(bc)
             case(1)
               pde(proc)%permut(i) = 0
+              ! the Dirichlet condition of the node, kept for the evaluation of its value (pde_objs::getvalp1loc)
+              if (allocated(pde(proc)%diredge)) then
+                pde(proc)%diredge(i) = nodes%edge(i)
+              end if
             case default
+              if (allocated(pde(proc)%diredge)) then
+                pde(proc)%diredge(i) = 0
+              end if
               pde(proc)%permut(i) = counter 
               counter  = counter + 1
           end select  

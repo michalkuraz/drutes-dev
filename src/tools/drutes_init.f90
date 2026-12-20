@@ -176,6 +176,10 @@ module drutes_init
         allocate(pde(i)%solution(nodes%kolik))
         allocate(pde(i)%obspt_unit(ubound(observation_array,1)))
         allocate(pde(i)%permut(nodes%kolik))
+
+        allocate(pde(i)%diredge(nodes%kolik))
+
+        pde(i)%diredge = 0
         pde(i)%mass(1)%val => dummy_scalar
         pde(i)%flux => dummy_vector
         pde(i)%dt_check => time_check_ok

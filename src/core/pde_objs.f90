@@ -202,6 +202,10 @@ module pde_objs
     !> bc is allocated in read_inputs::readbcval
     type(boundary_vals), dimension(:), allocatable   :: bc
     integer(kind=ikind), dimension(:), allocatable   :: permut
+    !> boundary ID of each Dirichlet node (permut = 0) at the numbering of the unknowns (feminittools::reorder), 0 for
+    !! the other nodes; the value of a Dirichlet node is always taken from this condition, also while the assembly
+    !! sets nodes%edge temporarily to the ID of a boundary facet with another condition (nodes shared by boundaries)
+    integer(kind=ikind), dimension(:), allocatable   :: diredge
     real(kind=rkind), dimension(:), allocatable      :: solution
     !> contains units of files opened for particular observation points
     integer, dimension(:), allocatable               :: obspt_unit
@@ -791,6 +795,8 @@ module pde_objs
       integer(kind=ikind), dimension(:), allocatable, save :: pts, ppts
       real(kind=rkind), dimension(:), allocatable, save :: ndvals
       integer(kind=ikind) :: i, edge, el, j, order
+      !> boundary ID of the node before the Dirichlet ID is set (restored after the evaluation)
+      integer(kind=ikind) :: savededge
       real(kind=rkind) :: xder, yder
       real(kind=rkind), dimension(:,:), allocatable, save :: a
       real(kind=rkind), dimension(5) :: coeffs
@@ -905,9 +911,20 @@ module pde_objs
 
             else
 
+              savededge = nodes%edge(pts(i))
+
+              if (allocated(pde_loc%diredge)) then
+
+                if (pde_loc%diredge(pts(i)) > 0) then
+
+                  nodes%edge(pts(i)) = pde_loc%diredge(pts(i))
+
+                end if
+
+              end if
+
               edge = nodes%edge(pts(i))
 
-                      
               if (associated(pde_loc%boundary_history)) then
 
                 ndvals(i) = pde_loc%boundary_history(el, i, quadpnt%column)
@@ -917,6 +934,8 @@ module pde_objs
                 call pde_loc%bc(edge)%value_fnc(pde_loc, el, i, ndvals(i))
 
               end if
+
+              nodes%edge(pts(i)) = savededge
       
             end if
 
@@ -970,7 +989,20 @@ module pde_objs
 
           else
 
+            savededge = nodes%edge(quadpnt%order)
+
+            if (allocated(pde_loc%diredge)) then
+
+              if (pde_loc%diredge(quadpnt%order) > 0) then
+
+                nodes%edge(quadpnt%order) = pde_loc%diredge(quadpnt%order)
+
+              end if
+
+            end if
+
             edge = nodes%edge(quadpnt%order)
+
             el = nodes%element(quadpnt%order)%data(1)
 
             do i=1, ubound(elements%data,2)
@@ -993,6 +1025,8 @@ module pde_objs
               call pde_loc%bc(edge)%value_fnc(pde_loc, el, order, val)
 
             end if
+
+            nodes%edge(quadpnt%order) = savededge
 
           end if
 
