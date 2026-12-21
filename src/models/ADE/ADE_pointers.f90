@@ -395,8 +395,9 @@ module ADE_pointers
 
         pde(heat_ord)%pde_fnc(adepos)%elasticity => heatcap_Tc
 
-        ! the solute moves with the liquid water only
-        ade_liqflux => darcy4liq
+        ! the solute moves with the liquid water only, reflected by the solute films: (1 - sigma) q_l
+        ! (Kedem and Katchalsky, Bresler 1973)
+        ade_liqflux => darcy4solute
 
         ! conservative form: the liquid water evaporating inside the soil leaves the solute behind
         ade_conservative = .true.

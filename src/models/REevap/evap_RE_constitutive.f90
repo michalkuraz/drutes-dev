@@ -17,7 +17,7 @@ module evap_RE_constitutive
   use ADE_solprops
   use qp_cache
   public :: REdiffhh, REdiffhT, REcapacityhh, REcapacityhT, darcy4liq, darcy4vap, totalflux, cond_vapour4h
-  public :: REdiffhc, REcapacityhc, cond_vc, REbuoyancy
+  public :: REdiffhc, REcapacityhc, cond_vc, REbuoyancy, darcy4solute
   private ::  drelhumiddh, drelhumiddT, drhosv_dT, invdrhol_dT, vapour_diff, cond_ht
               
   
@@ -955,6 +955,63 @@ module evap_RE_constitutive
       
     
     end subroutine darcy4liq
+
+
+
+    !> liquid flux that carries the solute, Kedem and Katchalsky (Bresler 1973): the solute films reflect the
+    !! fraction \f$ \sigma \f$ (osmotic efficiency, Noborio et al. 1996 eq. [5]) of the solute,
+    !! \f[ \vec{q}_s = (1 - \sigma) \vec{q}_l \f], \f$ \vec{q}_l \f$ the liquid flux of darcy4liq (osmotic part
+    !! included); \f$ \sigma = 1 \f$ (thin films of a dry soil) leaves the solute behind
+    subroutine darcy4solute(pde_loc, layer, quadpntin, x, grad,  flux, flux_length)
+      use typy
+      use pde_objs
+      use global_objs
+      use evapglob
+
+
+      class(pde_str), intent(in) :: pde_loc
+      !> Material ID
+      integer(kind=ikind), intent(in) :: layer
+      !> Gauss quadrature point structure (element number and rank of Gauss quadrature point)
+      type(integpnt_str), intent(in), optional :: quadpntin
+      !> value of the nonlinear function
+      real(kind=rkind), intent(in), dimension(:), optional :: x
+      !> this value is optional, because it is required by the vector_fnc procedure pointer global definition
+      real(kind=rkind), dimension(:), intent(in), optional :: grad
+      !> Vector of the flux
+      real(kind=rkind), dimension(:), intent(out), optional :: flux
+      !> lengh of the flux vector
+      real(kind=rkind), intent(out), optional :: flux_length
+
+      !> flux carrying the solute
+      real(kind=rkind), dimension(3) :: vct
+      type(integpnt_str) :: quadpnt
+      integer(kind=ikind) :: D
+
+
+      D = drutes_config%dimen
+
+      call darcy4liq(pde_loc, layer, quadpntin, flux=vct(1:D))
+
+      if (noborio_on) then
+
+        quadpnt = quadpntin
+
+        quadpnt%preproc = .true.
+
+        vct(1:D) = (1.0_rkind - nob_reflect(layer, quadpnt))*vct(1:D)
+
+      end if
+
+      if (present(flux_length)) then
+        flux_length = norm2(vct(1:D))
+      end if
+
+      if (present(flux)) then
+        flux(1:D) = vct(1:D)
+      end if
+
+    end subroutine darcy4solute
         
         
       !> Vapour flux

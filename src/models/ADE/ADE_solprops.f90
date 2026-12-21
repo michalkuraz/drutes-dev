@@ -113,6 +113,7 @@ module ADE_solprops
   public :: sp_conc, sp_molality, sp_dmolality_dc
   public :: nob_aw, nob_daw_dc, nob_hosm, nob_dhosm_dc, nob_dhosm_dt
   public :: nob_visc, nob_kfactor, nob_gamma, nob_dgamma_dc
+  public :: nob_reflect
   public :: nob_sigma, nob_klc_factor, nob_klt_osm, nob_cpfactor
   public :: noborio_read, vert_cos
   private :: sp_temp
@@ -523,6 +524,34 @@ module ADE_solprops
       f = h/nob_gamma(25.0_rkind, 0.0_rkind)*nob_dgamma_dc(quadpnt) + nob_sigma(layer, quadpnt)*nob_dhosm_dc(quadpnt)
 
     end function nob_klc_factor
+
+
+    !> reflection coefficient of the solute (Kedem and Katchalsky; Bresler 1973) [-]: the osmotic efficiency
+    !! \f$ \sigma \f$ of eq. [5], the solute is advected by the fraction \f$ 1 - \sigma \f$ of the liquid flux,
+    !! 0 without the Noborio solute effects
+    function nob_reflect(layer, quadpnt) result(f)
+      use typy
+      use global_objs
+
+      !> material (layer) id
+      integer(kind=ikind), intent(in) :: layer
+      !> integration point
+      type(integpnt_str), intent(in) :: quadpnt
+      !> reflection coefficient sigma [-]
+      real(kind=rkind) :: f
+
+
+      if (.not. noborio_on) then
+
+        f = 0.0_rkind
+
+        RETURN
+
+      end if
+
+      f = nob_sigma(layer, quadpnt)
+
+    end function nob_reflect
 
 
     !> osmotic part of the liquid conductivity for the temperature gradient divided by the hydraulic conductivity,
