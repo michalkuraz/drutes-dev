@@ -202,6 +202,13 @@ module pde_objs
     real(kind=rkind) :: picard_tol = -1
     ! Optional fixed active-element domain; absent for ordinary PDEs.
     logical, dimension(:), allocatable :: assembly_mask
+    !> .true. for a transport equation in the advective form, C du/dt + q.grad(u) = div(D grad u), where q is
+    !! pde_fnc(order)%convection: the natural boundary flux is then the dispersive flux only and the advective part
+    !! q.n u is added to the boundary fluxes written into the .flux files (femmat::bcflux_conservative)
+    logical :: advective_bcflux = .false.
+    !> process of the water flow that carries this process (its boundary fluxes are used for the advective part above),
+    !! 0 = no such process, q is prescribed
+    integer(kind=ikind) :: carrier_proc = 0
     !> bc is allocated in read_inputs::readbcval
     type(boundary_vals), dimension(:), allocatable   :: bc
     integer(kind=ikind), dimension(:), allocatable   :: permut

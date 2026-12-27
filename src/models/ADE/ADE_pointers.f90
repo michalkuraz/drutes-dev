@@ -274,6 +274,9 @@ module ADE_pointers
       end do    
 	
       pde(adepos)%flux => ADE_flux
+
+      ! advective form (no coupling or RE), the conservative forms (REevap, freeze, LTNE) switch it off below
+      pde(adepos)%advective_bcflux = .true.
       
       pde(adepos)%initcond => ADE_icond
 
@@ -283,6 +286,8 @@ module ADE_pointers
         case("RE")
 
           call REstdH(pde(1))
+
+          pde(adepos)%carrier_proc = 1
 
         case("REevap")
 
@@ -308,6 +313,8 @@ module ADE_pointers
           ! conservative form solved after the water and heat flow (staged): the freezing water leaves the solute
           ! in the liquid, d(theta_l c)/dt = theta_l^n dc/dt + c (theta_l - theta_l^n)/dt, theta_l known
           ade_conservative = .true.
+
+          pde(adepos)%advective_bcflux = .false.
 
           pde(adepos)%pde_fnc(adepos)%convection => dummy_vector
 
@@ -401,6 +408,8 @@ module ADE_pointers
 
         ! conservative form: the liquid water evaporating inside the soil leaves the solute behind
         ade_conservative = .true.
+
+        pde(adepos)%advective_bcflux = .false.
 
         pde(adepos)%pde_fnc(adepos)%convection => dummy_vector
 

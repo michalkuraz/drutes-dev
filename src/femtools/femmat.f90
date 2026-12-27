@@ -928,6 +928,11 @@ module femmat
     !! The contributions of the flux facets (Neumann, free drainage, ...) are known per facet and go to the
     !! facet's boundary ID; what remains at a node (the Dirichlet or seepage reaction, plus the Picard residual)
     !! goes to the node's ID. The sum over all IDs therefore equals the change of storage in the scheme.
+    !! The residual of a transport equation in the advective form (pde_str%advective_bcflux) contains the dispersive
+    !! boundary flux only, its advective part is added: the water exchanged through the node i times u_i if the
+    !! water flow is solved (pde_str%carrier_proc, add_bcflux), this closes the mass balance of the solute up to the time step error
+    !! (sum_i u_i int q.grad(phi_i) = sum_i u_i (storage of water + outflow of water)_i) and gives no flux through
+    !! a boundary without water flow; int_F q.n u dS for a prescribed q (bcflux_advective).
     !! Must be called after results_extractor (xvect(:,4) = previous time level, solution = new level)
     !! and after time was advanced by time_step.
     subroutine bcflux_conservative()
@@ -1055,6 +1060,32 @@ module femmat
             facearea = facet_measure(i, kk)
             bcpts%border = facend(1:D)
             bcpts%extpt = kk
+
+            if (pde(proc)%advective_bcflux .and. pde(proc)%carrier_proc == 0) then
+
+              ! facet ID, for a facet with mixed node IDs (m < 0) the parts of its nodes
+              call bcflux_advective(i, kk, proc, unew((proc-1)*limits+1:(proc-1)*limits+D+1), brob(1:D+1))
+
+              do ll=1, D+1
+
+                idf = m
+
+                if (m < 0) then
+
+                  idf = nodes%edge(elements%data(i, ll))
+
+                end if
+
+                if (idf > 100) then
+
+                  bcid_flux(idf, proc) = bcid_flux(idf, proc) + brob(ll)
+
+                end if
+
+              end do
+
+            end if
+
             ! Robin facet: outflow int_F (alpha*u - alpha*u_ext - q_0) phi_i, the same integration as in2global
             if (m > 0) then
               if (pde(proc)%bc(m)%robin) then
@@ -1070,7 +1101,7 @@ module femmat
                 brob(1:D+1) = matmul(mrob(1:D+1, 1:D+1), unew((proc-1)*limits+1:(proc-1)*limits+D+1)) - brob(1:D+1)
                 do ll=1, D+1
                   nd = elements%data(i, ll)
-                  bcid_flux(m, proc) = bcid_flux(m, proc) + brob(ll)
+                  call add_bcflux(m, proc, nd, brob(ll))
                   known(nd, proc) = known(nd, proc) + brob(ll)
                 end do
                 cycle
@@ -1090,13 +1121,13 @@ module femmat
               call pde(proc)%bc(idf)%value_fnc(pde(proc), i, ll, code=facecode)
               if (facecode == 2) then
                 call pde(proc)%bc(idf)%value_fnc(pde(proc), element=i, node=ll, value=faceval, bcpts=bcpts)
-                bcid_flux(idf, proc) = bcid_flux(idf, proc) - faceval*facearea/D
+                call add_bcflux(idf, proc, nd, -faceval*facearea/D)
                 known(nd, proc) = known(nd, proc) - faceval*facearea/D
               else if (facecode == 5) then
                 ! Robin node on a facet with mixed node IDs (lumped, as in in2global)
                 call pde(proc)%bc(idf)%value_fnc(pde(proc), i, ll, valarray=robin)
                 faceval = (robin(1)*(unew(ll + (proc-1)*limits) - robin(2)) - robin(3))*facearea/D
-                bcid_flux(idf, proc) = bcid_flux(idf, proc) + faceval
+                call add_bcflux(idf, proc, nd, faceval)
                 known(nd, proc) = known(nd, proc) + faceval
               end if
               nodes%edge(nd) = savededge
@@ -1118,12 +1149,109 @@ module femmat
       do proc=1, ubound(pde,1)
         do nd=1, nodes%kolik
           if (nodes%edge(nd) > 100) then
-            bcid_flux(nodes%edge(nd), proc) = bcid_flux(nodes%edge(nd), proc) + rnode(nd, proc)/time_step - known(nd, proc)
+            call add_bcflux(nodes%edge(nd), proc, nd, rnode(nd, proc)/time_step - known(nd, proc))
           end if
         end do
       end do
 
     end subroutine bcflux_conservative
+
+
+    !> Adds the outflow of a process through a boundary node to the flux of the boundary ID and, if the process is
+    !! the water flow that carries a transport equation in the advective form, the solute leaving with this water.
+    subroutine add_bcflux(id, proc, nd, outflow)
+      use typy
+      use globals
+      use pde_objs
+
+      !> boundary ID
+      integer(kind=ikind), intent(in) :: id
+      !> process number
+      integer(kind=ikind), intent(in) :: proc
+      !> node number
+      integer(kind=ikind), intent(in) :: nd
+      !> outflow through the node (positive = outflow)
+      real(kind=rkind), intent(in) :: outflow
+
+      integer(kind=ikind) :: p
+
+
+      bcid_flux(id, proc) = bcid_flux(id, proc) + outflow
+
+      do p=1, ubound(pde,1)
+
+        if (pde(p)%advective_bcflux .and. pde(p)%carrier_proc == proc) then
+
+          bcid_flux(id, p) = bcid_flux(id, p) + outflow*pde(p)%solution(nd)
+
+        end if
+
+      end do
+
+    end subroutine add_bcflux
+
+
+    !> Advective outflow int_F (q.n) u phi_i dS through a boundary facet, q is the convection vector of the process
+    !! (element average over the Gauss points, the same as in ADE_fnc::ADE_robin), n the outward normal.
+    subroutine bcflux_advective(el, facet, proc, u, outflow)
+      use typy
+      use globals
+      use global_objs
+      use pde_objs
+      use geom_tools, only: facet_normal
+      use facet_integrals, only: facet_mass_matrix
+
+      !> element number
+      integer(kind=ikind), intent(in) :: el
+      !> local number of the vertex opposite the facet
+      integer(kind=ikind), intent(in) :: facet
+      !> process number
+      integer(kind=ikind), intent(in) :: proc
+      !> solution of the process at the nodes of the element
+      real(kind=rkind), dimension(:), intent(in) :: u
+      !> advective outflow assigned to the nodes of the element (positive = outflow)
+      real(kind=rkind), dimension(:), intent(out) :: outflow
+
+      integer(kind=ikind) :: l, D
+
+      real(kind=rkind), dimension(3) :: q, ql, normal, coef
+
+      real(kind=rkind), dimension(4,4) :: mloc
+
+      type(integpnt_str) :: quadpnt
+
+
+      D = drutes_config%dimen
+
+      quadpnt%type_pnt = gqnd
+
+      quadpnt%element = el
+
+      quadpnt%column = 2
+
+      q = 0.0_rkind
+
+      do l=1, ubound(gauss_points%weight,1)
+
+        quadpnt%order = l
+
+        call pde(proc)%pde_fnc(proc)%convection(pde(proc), elements%material(el), quadpnt, vector_out=ql(1:D))
+
+        q(1:D) = q(1:D) + ql(1:D)*gauss_points%weight(l)
+
+      end do
+
+      q(1:D) = q(1:D)/sum(gauss_points%weight)
+
+      normal(1:D) = facet_normal(el, facet)
+
+      coef(1:D) = dot_product(q(1:D), normal(1:D))
+
+      call facet_mass_matrix(el, facet, coef(1:D), mloc(1:D+1, 1:D+1))
+
+      outflow(1:D+1) = matmul(mloc(1:D+1, 1:D+1), u(1:D+1))
+
+    end subroutine bcflux_advective
 
 
     subroutine results_extractor()
