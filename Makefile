@@ -492,7 +492,7 @@ $(OBJDIR)/ncdispersion.o: $(OBJDIR)/typy.o src/models/fluxLS/ncdispersion.f90 | 
 $(OBJDIR)/ncconfig.o: $(CORE_obj) $(OBJDIR)/readtools.o src/models/fluxLS/ncconfig.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/ncconfig.f90 -o $@
 
-$(OBJDIR)/nchydroflow.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o src/models/fluxLS/nchydroflow.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
+$(OBJDIR)/nchydroflow.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/solvers.o $(OBJDIR)/sparsematrix.o $(OBJDIR)/sparse_operators.o $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/ncrouting.o src/models/fluxLS/nchydroflow.f90 | $(BUILD) $(OBJDIR) $(MODDIR)
 	$(FC) $(FFLAGS) -c src/models/fluxLS/nchydroflow.f90 -o $@
 
 $(OBJDIR)/ncboundary.o: $(CORE_obj) $(TOOLS_obj) $(OBJDIR)/ncconfig.o $(OBJDIR)/ncglobvars.o $(OBJDIR)/netcdfflux.o $(OBJDIR)/ncfluxarea.o $(OBJDIR)/nchydroflow.o $(OBJDIR)/facet_integrals.o src/models/fluxLS/ncboundary.f90 | $(BUILD) $(OBJDIR) $(MODDIR)

@@ -12,6 +12,7 @@ module ncrouting
   private
   public :: read_adenc_routing, routing_read, routing_cell, routing_element
   public :: routing_flow_direction
+  public :: routing_lateral_links
   public :: routing_apply_directions, routing_close, routing_enabled, routing_path
   character(len=*), parameter :: routing_path = 'drutes.conf/netcdf/mRM_restart_001.nc'
   logical, protected :: routing_enabled = .false.
@@ -642,6 +643,117 @@ contains
   ! Returns DRUtES hydrological cell indices (NOT mRM IDs or FE indices).
   ! Outlet: downstream_cell=0, direction=0, ok=true. No hidden outlet direction.
   ! fdir is the raw mRM code, intentionally not decoded as an assumed GIS D8.
+
+  !> Finds the river branches omitted from the transport mesh that enter it directly.
+  !! Only the last omitted cell above the mesh is returned, its discharge already contains everything upstream.
+  !! A gap between two active reaches of one river is not a tributary, it stops the computation.
+  subroutine routing_lateral_links(active, inlet, donor, receiver)
+
+    !> .true. for the hydrological cells covered by the transport mesh
+    logical, dimension(:), intent(in) :: active
+    !> .true. for the cells with a prescribed inlet, their discharge already contains the tributaries
+    logical, dimension(:), intent(in) :: inlet
+    !> omitted cells supplying the water
+    integer(kind=ikind), dimension(:), allocatable, intent(out) :: donor
+    !> active cells receiving the water, the same order as donor
+    integer(kind=ikind), dimension(:), allocatable, intent(out) :: receiver
+
+    logical, dimension(:), allocatable :: gap
+    integer(kind=ikind), dimension(:), allocatable :: donor_tmp
+    integer(kind=ikind), dimension(:), allocatable :: receiver_tmp
+    integer(kind=ikind) :: i
+    integer(kind=ikind) :: next
+    integer(kind=ikind) :: counter
+
+
+    if (.not. ready) then
+
+      error stop 'Missing routing graph for lateral inflows'
+
+    end if
+
+    if (size(active) /= size(cell_node) .or. size(inlet) /= size(active)) then
+
+      error stop 'Invalid routing mask'
+
+    end if
+
+    if (any(active .and. cell_node == 0)) then
+
+      error stop 'Active transport cell outside mRM graph'
+
+    end if
+
+    allocate (gap(size(node_cell)))
+    allocate (donor_tmp(size(node_cell)))
+    allocate (receiver_tmp(size(node_cell)))
+
+    ! omitted cells located downstream of an active cell
+
+    gap = .false.
+
+    do i = 1, size(node_cell)
+
+      if (.not. active(node_cell(i))) then
+
+        cycle
+
+      end if
+
+      next = downstream(i)
+
+      do while (next > 0)
+
+        if (active(node_cell(next)) .or. gap(next)) then
+
+          exit
+
+        end if
+
+        gap(next) = .true.
+        next = downstream(next)
+
+      end do
+
+    end do
+
+    ! links from an omitted cell to an active cell
+
+    counter = 0
+
+    do i = 1, size(node_cell)
+
+      next = downstream(i)
+
+      if (next <= 0 .or. active(node_cell(i))) then
+
+        cycle
+
+      end if
+
+      if (.not. active(node_cell(next)) .or. inlet(node_cell(next))) then
+
+        cycle
+
+      end if
+
+      if (gap(i)) then
+
+        error stop 'Active mRM branch re-enters transport domain across an unresolved gap'
+
+      end if
+
+      counter = counter + 1
+      donor_tmp(counter) = node_cell(i)
+      receiver_tmp(counter) = node_cell(next)
+
+    end do
+
+    donor = donor_tmp(1:counter)
+    receiver = receiver_tmp(1:counter)
+
+
+  end subroutine routing_lateral_links
 
   subroutine routing_cell(cell, downstream_cell, upstream_cells, direction, fdir, ok)
 

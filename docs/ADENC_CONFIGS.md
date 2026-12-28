@@ -46,8 +46,8 @@ outlet profile
 293200 5740000
 293200 5751500
 hydraulic settings
-0              # lateral sources: 0 = none, 1 = explicit lateral.conf
-1              # forcing: 0 = daily steps, 1 = linear interpolation
+0              # lateral sources: 0 = none, 1 = explicit lateral.conf, 2 = clean omitted mRM branches
+1              # forcing: 1 = linear interpolation between daily values (the only supported value)
 1.0            # maximum relative edge-flux correction
 y              # remove whole disconnected components with neither inlet nor outlet
 end transport
@@ -68,6 +68,13 @@ The tagged edges on the exterior of the mesh supply inlets. Their discharge
 comes from `Qrouted`, with the existing length weighting per inlet ID.
 Outlets use the existing balanced-discharge projection. No node IDs are
 entered. Missing elevation is not used to choose ports.
+
+Policy 2 uses the final active FE mask and routing restart. It adds the
+discharge of each directly entering omitted branch once, spread by active
+area within the receiving cell. Inlet cells are excluded because their port
+already supplies the cell discharge. Do not combine with manual lateral data.
+It assumes zero incoming solute, not zero concentration in the receiving
+cell. It cannot resolve upstream solute penetration into an omitted branch.
 
 The `hydraulic settings` subsection is optional. Defaults are
 `0, 1, 1.0, n` (in that order). The hydraulic PCG uses a fixed relative

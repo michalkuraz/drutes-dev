@@ -78,8 +78,7 @@ therefore gives its net outward discharge. At a transport trial step:
 Rbar=0 for policy0. For1 it is the exact interval-average explicitly supplied
 water source, with the matching solute load added to the transport equation.
 
-Initial reconstruction uses BF=0 for daily-step forcing, or BF=-A*dH/dt for
-linearly interpolated forcing. Prescribed inlet edges have negative F;
+Initial reconstruction uses BF=A*(R-dH/dt). Prescribed inlet edges have negative F;
 banks have F=0; interior and explicitly listed outlet edges are unknown.
 Outlet edges additionally satisfy F>=0: they may close, but cannot become
 unconfigured inflows. This inequality was added on 2026-10-09 after the first
@@ -131,8 +130,14 @@ Optional `drutes.conf/netcdf/transport.conf` starts with four y/n records:
 no-flow banks, conservative transport, mass audit, hydraulic reconstruction.
 For hydraulic reconstruction `y`, the remaining records are:
 
-1. Integer lateral source policy:0=none,1=explicit lateral.conf.
-2. Integer forcing mode: 0=daily step, 1=linear interpolation (recommended).
+1. Integer lateral source policy: 0=none, 1=explicit lateral.conf,
+   2=clean discharge from omitted upstream mRM cells. For each crossing
+   link add interval-mean donor Q divided by total active receiving area
+   to Rbar, with zero solute load. This is not a difference of neighbouring
+   discharges. Unresolved local runoff and withdrawals remain unaccounted
+   for. Inlet cells are excluded; gaps between active reaches require
+   explicit treatment rather than reinjection of the upstream river.
+2. Integer forcing mode: 1=linear interpolation, the only supported value.
 3. Positive finite relative water-balance tolerance, at most1e-6.
 4. Positive integer maximum auxiliary PCG iterations.
 5. Positive finite maximum relative edge-flux correction.
@@ -154,9 +159,14 @@ using the existing velocity law. Thus H is continuous across day boundaries;
 the velocity law is exact at the data timestamps, not necessarily between them.
 It requires a valid subsequent daily slice to bracket the entire requested time
 interval. This is an explicit temporal-reconstruction assumption, not a claim
-about mHM's within-day routing. Mode0 retains daily jumps, which can demand large
-storage-compensating fluxes in short time steps and can trigger the outlet or
-correction guard. Do not hide such a failure by raising the correction limit.
+about mHM's within-day routing.
+
+Mode0 (daily steps) was removed on 2026-12-28 and is rejected: a daily jump of
+the storage had to be balanced within one time step, the balancing fluxes grew
+as 1/dt and the correction or outlet guard stopped real cases at the first
+midnight. The record itself is kept, so configurations with the value 1 remain
+valid. The policy-2 tributaries are interpolated linearly as well. Do not hide a
+guard failure by raising the correction limit.
 
 `kind=-1` is an inlet. A positive discharge prescribes that edge's Q [m3/s].
 Zero uses the adjacent centroid hydro cell's Qrouted at the current forcing
@@ -199,7 +209,7 @@ ID102 alone is not an outlet and the example's node numbers must not be copied.
   remains accepted history. conservative_end commits only accepted hydraulic
   states; a rejected step restores accepted q/H for callbacks and outputs.
 - Hydrological endpoint samples are cached by forcing day. Projection is cached
-  by forcing day, exact storage-balance target and (for linear forcing) time,
+  by time and exact storage-balance target,
   not by Picard iteration. A rejected retry with changed dt/time is re-solved
   when its hydraulic target or preferred field changes.
 - ncboundary uses the shared reconstructed normal flux for outlets. All

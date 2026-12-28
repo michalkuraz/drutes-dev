@@ -15,12 +15,12 @@ module nchydroflow
   logical :: LShydro = .false., ready = .false., trial = .false.
   logical :: drop_unported_components = .false.
   logical :: use_outlet_profile = .false.
+  logical :: routed_lateral = .false.
   real(kind=rkind), dimension(2, 2) :: outlet_profile
   ! The hydraulic projection uses the shared PCG, independently of solver.conf.
   real(kind=rkind), parameter :: hydraulic_rtol = 1.e-10_rkind
   integer, parameter :: hydraulic_max_iterations = 20000
   real(kind=rkind) :: correction_limit = 1.0_rkind
-  integer :: forcing_mode = 1
   integer, dimension(:, :), allocatable :: ports
   integer, dimension(:, :), allocatable :: owners
   integer, dimension(:, :), allocatable :: edge_nodes
@@ -42,7 +42,7 @@ module nchydroflow
   real(kind=rkind), dimension(:, :, :), allocatable :: raw_q
   real(kind=rkind), dimension(:), allocatable :: cached_target
   real(kind=rkind), dimension(:), allocatable :: cached_flux
-  integer :: raw_hour = -huge(1), projected_hour = -huge(1)
+  integer :: raw_hour = -huge(1)
   real(kind=rkind) :: raw_time = -huge(1.0_rkind), projected_time = -huge(1.0_rkind)
   logical :: projection_cached = .false.
   ! Explicit unresolved tributary/lateral input; never inferred from Q differences.
@@ -65,6 +65,23 @@ module nchydroflow
 
 contains
 
+  !> The discharge and the storage always change linearly between the daily values of the NetCDF file.
+  !! The configuration record is kept, so the existing input files remain valid.
+  subroutine check_forcing_mode(mode)
+
+    !> forcing mode from the configuration file, only 1 (linear) is supported
+    integer, intent(in) :: mode
+
+
+    if (mode /= 1) then
+
+      error stop 'Hydroflow forcing mode must be 1 (linear interpolation), daily steps are not supported'
+
+    end if
+
+
+  end subroutine check_forcing_mode
+
   subroutine read_adenc_hydro(config_unit)
 
     use core_tools, only: write_log
@@ -73,7 +90,7 @@ contains
     use ncconfig, only: open_transport_config
     integer(kind=ikind), optional, intent(in) :: config_unit
     integer(kind=ikind) :: unit
-    integer :: i, n, policy, status, a, b, kind, extra, legacy_iteration_limit
+    integer :: i, n, policy, forcing_mode, status, a, b, kind, extra, legacy_iteration_limit
     logical :: exists, banks, conservative, audit
     character(len=1024) :: line
     real(kind=rkind) :: flow, legacy_tolerance
@@ -83,6 +100,7 @@ contains
     trial = .false.
     drop_unported_components = .false.
     use_outlet_profile = .false.
+    routed_lateral = .false.
 
     if (allocated(lateral)) then
 
@@ -118,19 +136,17 @@ contains
 
     call fileread(policy, int(unit))
 
-    if (policy /= 0 .and. policy /= 1) then
+    if (policy < 0 .or. policy > 2) then
 
-      error stop 'Hydroflow lateral source policy must be 0 or 1'
+      error stop 'Hydroflow lateral source policy must be 0, 1 or 2'
 
     end if
+
+    routed_lateral = policy == 2
 
     call fileread(forcing_mode, int(unit))
 
-    if (forcing_mode /= 0 .and. forcing_mode /= 1) then
-
-      error stop 'Hydroflow forcing mode must be 0 (daily) or 1 (linear)'
-
-    end if
+    call check_forcing_mode(forcing_mode)
 
     ! Consume the old fixture fields without overriding the fixed PCG controls.
     call fileread(legacy_tolerance, int(unit))
@@ -311,7 +327,7 @@ contains
 
     use ncconfig, only: config_flag
     integer(kind=ikind), intent(in) :: unit
-    integer :: i, status, policy
+    integer :: i, status, policy, forcing_mode
     character(len=1024) :: line
     character(len=1) :: extra
 
@@ -349,9 +365,11 @@ contains
     end if
 
     if (status /= 0 .or. adjustl(line) /= 'end transport') error stop 'Expected end transport after ADEnc outlet profile'
-    if (policy /= 0 .and. policy /= 1) error stop 'Hydroflow lateral source policy must be 0 or 1'
-    if (forcing_mode /= 0 .and. forcing_mode /= 1) error stop 'Hydroflow forcing mode must be 0 (daily) or 1 (linear)'
+    if (policy < 0 .or. policy > 2) error stop 'Hydroflow lateral source policy must be 0, 1 or 2'
+    call check_forcing_mode(forcing_mode)
     if (correction_limit <= 0) error stop 'Hydroflow correction limit must be positive'
+
+    routed_lateral = policy == 2
 
     if (policy == 1) then
 
@@ -612,6 +630,146 @@ contains
 
   end subroutine
 
+  !> Lateral source policy 2: the discharge of the river branches omitted from the transport mesh
+  !! enters the receiving hydrological cells as clean water, i.e. it dilutes the solute.
+  !! The discharge is spread uniformly over the active area of the receiving cell.
+  subroutine prepare_routed_lateral()
+
+    use globals, only: end_time
+    use ncglobvars, only: el2ncgrid, ncfluxdata, ora_di_ini
+    use ncrouting, only: routing_lateral_links
+    use netcdfflux, only: ncflux_get_cell_id
+    use core_tools, only: write_log
+
+    logical, dimension(:), allocatable :: active
+    logical, dimension(:), allocatable :: inlet
+    integer(kind=ikind), dimension(:), allocatable :: donor
+    integer(kind=ikind), dimension(:), allocatable :: receiver
+    integer(kind=ikind) :: el
+    integer(kind=ikind) :: i
+    integer(kind=ikind) :: day
+    integer(kind=ikind) :: hour
+    integer(kind=ikind) :: ncells
+    integer(kind=ikind) :: ntimes
+    real(kind=rkind) :: discharge
+    real(kind=rkind) :: total
+    logical :: ok
+    character(len=1024) :: message
+
+
+    ncells = size(ncfluxdata%lat)*size(ncfluxdata%lon)
+
+    allocate (active(ncells))
+    allocate (inlet(ncells))
+
+    active = .false.
+    inlet = .false.
+
+    do el = 1, size(area)
+
+      if (area(el) <= 0) then
+
+        cycle
+
+      end if
+
+      if (el2ncgrid(el) < 1 .or. el2ncgrid(el) > ncells) then
+
+        error stop 'Active element outside the hydrological grid'
+
+      end if
+
+      active(el2ncgrid(el)) = .true.
+
+    end do
+
+    do i = 1, size(port_kind)
+
+      if (port_kind(i) == -1) then
+
+        el = owners(port_edge(i), 1)
+        inlet(el2ncgrid(el)) = .true.
+
+      end if
+
+    end do
+
+    call routing_lateral_links(active, inlet, donor, receiver)
+
+    if (allocated(lateral)) then
+
+      deallocate (lateral)
+
+    end if
+
+    ntimes = 1 + ceiling(end_time/86400.0_rkind, kind=ikind)
+
+    if (ntimes < 2) then
+
+      error stop 'Invalid routed lateral time window'
+
+    end if
+
+    allocate (lateral(size(donor)))
+
+    do i = 1, size(donor)
+
+      allocate (lateral(i)%time(ntimes))
+      allocate (lateral(i)%water(ntimes))
+      allocate (lateral(i)%solute(ntimes))
+
+      lateral(i)%elements = pack([(int(el), el=1, size(area))], area > 0 .and. el2ncgrid == receiver(i))
+      lateral(i)%solute = 0
+
+    end do
+
+    ! the outer loop runs over days, so each NetCDF time slice is read only once
+
+    do day = 1, ntimes
+
+      hour = ora_di_ini + 24*(day - 1)
+
+      do i = 1, size(donor)
+
+        call ncflux_get_cell_id(donor(i), hour, discharge, ok, message)
+
+        if (.not. ok) then
+
+          print *, 'Discharge of an omitted tributary: ', trim(message)
+          error stop 'Invalid lateral Qrouted'
+
+        end if
+
+        if (.not. ieee_is_finite(discharge) .or. discharge < 0) then
+
+          error stop 'Invalid lateral Qrouted'
+
+        end if
+
+        lateral(i)%time(day) = (day - 1)*86400.0_rkind
+        lateral(i)%water(day) = discharge
+
+      end do
+
+    end do
+
+    total = 0
+
+    do i = 1, size(donor)
+
+      total = total + lateral(i)%water(1)
+
+      write (message, *) 'Lateral donor, receiver, initial Q [m3/s]: ', donor(i), receiver(i), lateral(i)%water(1)
+      call write_log(trim(message))
+
+    end do
+
+    write (message, *) 'Clean mRM tributaries, initial total Q [m3/s]: ', size(donor), total
+    call write_log(trim(message))
+
+
+  end subroutine prepare_routed_lateral
+
   ! Knots are explicit events; no step crosses a change of interpolation segment.
 
   subroutine hydro_clip_step(t, dt)
@@ -700,6 +858,7 @@ contains
       end do
 
       fraction = (t - lateral(g)%time(i))/(lateral(g)%time(i + 1) - lateral(g)%time(i))
+
       q = (1 - fraction)*lateral(g)%water(i) + fraction*lateral(g)%water(i + 1)
       load = (1 - fraction)*lateral(g)%solute(i) + fraction*lateral(g)%solute(i + 1)
       water(lateral(g)%elements) = water(lateral(g)%elements) + q/lateral(g)%volume_area
@@ -828,7 +987,6 @@ contains
     character(len=1024) :: message
 
     raw_hour = -huge(1)
-    projected_hour = -huge(1)
     projection_cached = .false.
 
     if (allocated(raw_depth)) then
@@ -898,7 +1056,6 @@ contains
     end if
 
     raw_hour = -huge(1)
-    projected_hour = -huge(1)
     projection_cached = .false.
 
     if (allocated(raw_depth)) then
@@ -1303,6 +1460,12 @@ contains
     allocate (raw_depth(n, 2), raw_q(n, 2, 2), cached_target(n), cached_flux(nedge))
     allocate (water_state(n), water_trial(n), solute_state(n), solute_trial(n))
 
+    if (routed_lateral) then
+
+      call prepare_routed_lateral()
+
+    end if
+
     if (allocated(lateral)) then
 
       do p = 1, size(lateral)
@@ -1482,6 +1645,9 @@ contains
 
   end function
 
+  !> Discharge vectors and depths of the elements at time t, both interpolated linearly between the daily values.
+  !! Daily steps are not possible: a jump of the depth (storage) would have to be balanced within a single time step,
+  !! and the balancing fluxes grow as 1/dt.
   subroutine raw_field(t, depth, qraw, rate)
 
     use ncglobvars, only: ora_di_ini
@@ -1504,26 +1670,13 @@ contains
     if (raw_hour /= hour) then
 
       call raw_sample(hour, raw_depth(:, 1), raw_q(:, :, 1))
-      raw_depth(:, 2) = raw_depth(:, 1)
-      raw_q(:, :, 2) = raw_q(:, :, 1)
-
-      if (forcing_mode == 1) then
-
-        call raw_sample(hour + 24, raw_depth(:, 2), raw_q(:, :, 2))
-
-      end if
+      call raw_sample(hour + 24, raw_depth(:, 2), raw_q(:, :, 2))
 
       raw_hour = hour
 
     end if
 
-    fraction = 0
-
-    if (forcing_mode == 1) then
-
-      fraction = (t - day*86400.0_rkind)/86400.0_rkind
-
-    end if
+    fraction = (t - day*86400.0_rkind)/86400.0_rkind
 
     depth = (1 - fraction)*raw_depth(:, 1) + fraction*raw_depth(:, 2)
     qraw = (1 - fraction)*raw_q(:, :, 1) + fraction*raw_q(:, :, 2)
@@ -1643,6 +1796,7 @@ contains
 
     call lateral_sample(start, water_old, solute_old)
     call lateral_sample(t, water_trial, solute_trial)
+
     water_trial = (water_old + water_trial)/2
     solute_trial = (solute_old + solute_trial)/2
     call raw_field(t, depth_trial, qraw)
@@ -1695,8 +1849,7 @@ contains
     integer :: i, e, j, p, k, iterations, bounded, passes
     character(len=256) :: message
 
-    if (projection_cached .and. projected_hour == raw_hour .and. &
-        (forcing_mode == 0 .or. projected_time == raw_time)) then
+    if (projection_cached .and. projected_time == raw_time) then
 
       if (all(target == cached_target)) then
 
@@ -1809,7 +1962,6 @@ contains
 
     cached_target = target
     cached_flux = flux
-    projected_hour = raw_hour
     projected_time = raw_time
     projection_cached = .true.
 

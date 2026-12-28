@@ -11,6 +11,7 @@ module netcdfflux
   public :: ncflux_get_xy_pw
   public :: ncflux_get_xy_nn
   public :: ncflux_get_xy_cell
+  public :: ncflux_get_cell_id
   public :: ncflux_close
 
   contains
@@ -344,6 +345,83 @@ module netcdfflux
 
       if (ok) errmsg = "everything ok"
     end subroutine ncflux_get_xy_cell
+
+    !> Discharge of a hydrological cell given by its routing cell number, also outside the transport mesh.
+    !! The routing cells are numbered row by row, longitude runs fastest.
+    subroutine ncflux_get_cell_id(cell, cur_hrs, qval, ok, errmsg)
+
+      !> routing cell number
+      integer(kind=ikind), intent(in) :: cell
+      !> time in hours, in the time axis of the NetCDF file
+      integer(kind=ikind), intent(in) :: cur_hrs
+      !> discharge [m3/s]
+      real(kind=rkind), intent(out) :: qval
+      !> .true. if a valid discharge was found
+      logical, intent(out) :: ok
+      !> explains the failure if ok is .false.
+      character(len=*), intent(out) :: errmsg
+
+      integer(kind=ikind) :: tidx
+      integer(kind=ikind) :: row
+      integer(kind=ikind) :: col
+      integer(kind=ikind) :: nlon
+
+
+      ok = .false.
+      qval = ncfluxdata%fill_value
+      errmsg = "unknown error"
+
+      if (.not. ncfluxdata%initialized) then
+
+        errmsg = "ncfluxdata not initialized"
+        return
+
+      end if
+
+      nlon = size(ncfluxdata%lon)
+
+      if (cell < 1 .or. cell > nlon*size(ncfluxdata%lat)) then
+
+        errmsg = "routing cell outside the NetCDF grid"
+        return
+
+      end if
+
+      call find_time_index(cur_hrs, tidx, ok)
+
+      if (.not. ok) then
+
+        errmsg = "time out of range or not present in NetCDF"
+        return
+
+      end if
+
+      call load_qslice(tidx, ok, errmsg)
+
+      if (.not. ok) then
+
+        return
+
+      end if
+
+      row = 1 + (cell - 1)/nlon
+      col = 1 + mod(cell - 1, nlon)
+
+      qval = ncfluxdata%qslice(row, col)
+      ok = .not. is_missing_flux(qval)
+
+      if (ok) then
+
+        errmsg = "everything ok"
+
+      else
+
+        errmsg = "missing discharge in the routing cell"
+
+      end if
+
+
+    end subroutine ncflux_get_cell_id
 
     subroutine load_qslice(tidx, ok, errmsg)
       integer(kind=ikind), intent(in) :: tidx
