@@ -1,0 +1,6 @@
+# Moselle inlet 102: time [s], concentration [consistent model mass unit/m3].
+# Continuous unit-concentration release for the inherited one-day experiment.
+# Guard row is beyond end time plus any final-step overshoot.
+0.0 1.0
+86400.0 1.0
+500000.0 1.0

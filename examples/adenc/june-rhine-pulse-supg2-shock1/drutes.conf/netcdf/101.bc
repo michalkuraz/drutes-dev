@@ -1,0 +1,5 @@
+# Scenario4a: unit concentration for exactly two days, then clean inflow.
+# Time [s], concentration. Header comments only (legacy reader).
+0.0 1.0
+172800.0 0.0
+17280000.0 0.0

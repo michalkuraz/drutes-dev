@@ -1,0 +1,13 @@
+# Lower Moselle: model line derived from routed hydrological cell centres.
+# WGS84 / UTM zone 32N, x y [m]; points ordered downstream toward the Rhine.
+# Last point is projected onto segment 22 of the existing channel.dat.
+# Prepared 2026-10-04; a coarse model line, not a surveyed river centreline.
+352000.573504 5533720.828539
+360969.633136 5533481.117805
+361329.756045 5547377.816212
+370275.683136 5547153.267389
+370613.182844 5561050.408460
+379535.931964 5560841.000908
+388458.783961 5560646.557157
+388750.248966 5574544.293273
+400167.082732 5575386.962819

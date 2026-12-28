@@ -1,0 +1,5 @@
+# Scenario4a: Moselle inlet stays clean.
+# Time [s], concentration [consistent model mass unit/m3].
+0.0 0.0
+172800.0 0.0
+17280000.0 0.0

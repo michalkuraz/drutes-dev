@@ -1,0 +1,5 @@
+
+# Rhine inlet is clean in scenario 3b; netcdf.conf uses the constant zero record.
+0.0 0.0
+86400.0 0.0
+500000.0 0.0
